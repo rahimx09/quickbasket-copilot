@@ -17,10 +17,25 @@ Write 2 or 3 lines.
 - [ ] Bonus: GitHub test check
 
 ## How to run it
-Write the commands here.
+Create a local `.env` from `.env.example`. The API requires `STAFF_API_TOKEN`.
+To use the browser staff panel, also set a separate `STAFF_LOGIN_PASSWORD`.
+Keep both values private. For local HTTP only, set
+`STAFF_SESSION_COOKIE_SECURE=false`; leave secure cookies enabled for HTTPS.
+
+Start the API and frontend:
+
+```powershell
+uv run uvicorn copilot.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/`. Customer chat is public; staff tools require
+sign-in with `STAFF_LOGIN_PASSWORD`.
 
 ## How to run the tests
-Write the command here.
+
+```powershell
+uv run pytest
+```
 
 ## Guardrails
 Write 3 to 5 lines: which layers protect the copilot.

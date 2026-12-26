@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>QuickBasket Support</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script defer src="/assets/app.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="QuickBasket Support home">
+        <span class="brand-mark" aria-hidden="true">Q</span>
+        <span>QuickBasket <span class="brand-subtitle">Support</span></span>
+      </a>
+      <nav class="view-switch" aria-label="Support views">
+        <button class="nav-button active" type="button" data-view="customer">
+          Customer chat
+        </button>
+        <button class="nav-button" type="button" data-view="staff">
+          Staff panel
+        </button>
+      </nav>
+    </header>
+
+    <main>
+      <section id="customer-view" class="view-panel" aria-labelledby="chat-title">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">CUSTOMER SUPPORT</p>
+            <h1 id="chat-title">How can we help?</h1>
+            <p class="muted">Ask us about an order, delivery, product, or refund.</p>
+          </div>
+          <button id="new-chat-button" class="button button-quiet" type="button">
+            Start new chat
+          </button>
+        </div>
+
+        <div class="chat-card">
+          <div
+            id="chat-messages"
+            class="chat-messages"
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions text"
+            aria-label="Conversation"
+          >
+            <p class="welcome-message">
+              Welcome to QuickBasket Support. Send a message to get started.
+            </p>
+          </div>
+          <p id="chat-status" class="status-line" role="status" aria-live="polite"></p>
+          <form id="chat-form" class="chat-form">
+            <label class="sr-only" for="chat-message">Your message</label>
+            <textarea
+              id="chat-message"
+              name="message"
+              rows="3"
+              placeholder="Write your message..."
+              required
+            ></textarea>
+            <div class="form-footer">
+              <span class="muted">QuickBasket Support Copilot</span>
+              <button id="send-message-button" class="button button-primary" type="submit">
+                Send message
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section id="staff-view" class="view-panel" aria-labelledby="staff-title" hidden>
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">TEAM WORKSPACE</p>
+            <h1 id="staff-title">Staff panel</h1>
+            <p class="muted">Review pending requests and support activity.</p>
+          </div>
+        </div>
+
+        <section id="staff-login-view" class="login-card" aria-labelledby="login-title">
+          <h2 id="login-title">Staff sign in</h2>
+          <p class="muted">Use your staff sign-in password to continue.</p>
+          <form id="staff-login-form">
+            <label for="staff-password">Staff password</label>
+            <input
+              id="staff-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+            >
+            <button id="staff-login-button" class="button button-primary" type="submit">
+              Sign in
+            </button>
+          </form>
+          <p id="staff-login-status" class="status-line" role="alert" aria-live="assertive"></p>
+        </section>
+
+        <section id="staff-dashboard" hidden aria-label="Staff workspace">
+          <div class="dashboard-actions">
+            <p id="staff-status" class="status-line" role="status" aria-live="polite"></p>
+            <div class="button-row">
+              <button id="refresh-staff-button" class="button button-quiet" type="button">
+                Refresh
+              </button>
+              <button id="staff-logout-button" class="button button-quiet" type="button">
+                Sign out
+              </button>
+            </div>
+          </div>
+
+          <section class="staff-section" aria-labelledby="approvals-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">ACTION REQUIRED</p>
+                <h2 id="approvals-title">Pending approvals</h2>
+              </div>
+            </div>
+            <div id="approval-list" class="record-list"></div>
+          </section>
+
+          <section class="staff-section" aria-labelledby="summary-title">
+            <p class="eyebrow">ACTIVITY</p>
+            <h2 id="summary-title">Log summary</h2>
+            <dl id="log-summary" class="summary-grid"></dl>
+          </section>
+
+          <section class="staff-section" aria-labelledby="tickets-title">
+            <p class="eyebrow">FOLLOW-UP</p>
+            <h2 id="tickets-title">Tickets</h2>
+            <div id="ticket-list" class="record-list"></div>
+          </section>
+
+          <section class="staff-section" aria-labelledby="refunds-title">
+            <p class="eyebrow">HISTORY</p>
+            <h2 id="refunds-title">Refunds</h2>
+            <div id="refund-list" class="record-list"></div>
+          </section>
+        </section>
+      </section>
+    </main>
+    <footer>
+      <span>QuickBasket Support</span>
+      <span>Customer and staff tools</span>
+    </footer>
+  </body>
+</html>

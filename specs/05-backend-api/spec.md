@@ -40,9 +40,9 @@ Customer chat is public; staff-only operations require authorization.
 - **API-5:** `GET /tickets`, `GET /refunds`, and `GET /logs/summary` are
   staff-only, mask PII in displayed ticket/refund text, and return only the
   existing safe projections.
-- **API-6:** Staff endpoints require a bearer token held only in server
-  environment configuration. Missing configuration must not leave the staff
-  endpoints unprotected. Never log or return the token.
+- **API-6:** Staff endpoints require either the server-configured bearer token
+  or a valid server-managed same-origin session. Missing configuration must
+  not leave staff endpoints unprotected. Never log or return the API token.
 - **API-7:** The customer chat route is public, but retains existing message
   validation, prompt-injection protections, PII masking, model/tool limits,
   output checks, refund approval, and logging.
@@ -57,6 +57,13 @@ Customer chat is public; staff-only operations require authorization.
   require no network/provider credentials, and preserve existing CLI behavior.
 - **API-11:** Browser cross-origin access is restricted to configured trusted
   frontend origins; wildcard origins are not allowed.
+- **API-12:** Browser staff login uses a separate server-configured password
+  to create an opaque, short-lived, app-local session cookie. The cookie is
+  HttpOnly and SameSite=Strict, Secure by default, and invalidated on logout.
+  The API bearer token is never supplied to browser code.
+- **API-13:** `GET /approvals` is staff-only and returns only safe, PII-masked
+  projections of pending actions; raw interrupt/checkpoint state is never
+  serialized.
 
 ## 4. Acceptance criteria
 
@@ -112,6 +119,17 @@ Customer chat is public; staff-only operations require authorization.
 - **API-11a:** Given a configured trusted frontend origin, when it makes a
   browser request, then the origin is allowed; an unconfigured origin is not
   granted cross-origin access.
+- **API-12a:** Given the configured staff login password, when a staff member
+  signs in from the same origin, then the service sets an opaque HttpOnly
+  session cookie without returning the password or bearer token.
+- **API-12b:** Given an invalid password, missing login configuration, expired
+  session, or logged-out session, when a staff route is called, then the
+  request is rejected without weakening existing bearer authentication.
+- **API-12c:** Given a cookie-authenticated state-changing staff request from a
+  different origin, when it reaches the service, then it is rejected.
+- **API-13a:** Given pending refund actions, when an authorized staff member
+  requests the approval queue, then the response contains only thread IDs and
+  safe masked approval details.
 
 ## 5. Edge cases
 
@@ -124,8 +142,8 @@ Customer chat is public; staff-only operations require authorization.
   pending state is lost, and approval must fail explicitly.
 - Internal errors are reported without leaking raw exception details to the
   caller; the server's safe error logging policy applies.
-- The frontend may be served on a different origin. Cross-origin access must
-  be restricted to configured trusted origins, not a wildcard.
+- The frontend is served on the API origin. Any cross-origin browser access
+  remains restricted to configured trusted origins, not a wildcard.
 - Multiple workers or replicas do not share in-memory chats, approvals,
   tickets, or refunds and are outside this phase's guarantees.
 
@@ -147,7 +165,9 @@ Customer chat is public; staff-only operations require authorization.
 |---|---|
 | May the API be publicly deployed, and how should staff operations authenticate? | Public API; require a server-side bearer token for staff-only endpoints. Customer chat remains public. |
 | May the API milestone add its planned packages? | Approved: `fastapi`, `uvicorn`, and `httpx`. |
+| How should the browser access protected staff routes without exposing the API bearer token? | Use same-origin staff login and an opaque server-managed session; keep bearer authentication for non-browser API clients. |
 
 ## 8. Change log
 
 - v1 (2026-12-26): Initial API feature specification.
+- v2 (2026-12-26): Add same-origin staff sessions and a protected pending-approval projection for the frontend.

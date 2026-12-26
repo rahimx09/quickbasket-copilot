@@ -12,7 +12,7 @@
 | Core testing | `pytest` | All tests use `tests/fakes.py`, run offline, and do not need `.env` or a real model. |
 | Structured triage | Pydantic via LangChain structured output | Define the exact `TicketTriage` schema; apply deterministic rules in Python after the one structured model call. |
 | Backend API | FastAPI + Uvicorn | Add for the API milestone; share agent/store/safety/logging behavior with CLI. `httpx` supplies FastAPI test-client support. |
-| Frontend | Separate `frontend/` browser client; HTML, CSS, and JavaScript | Lightweight UI talking only to the FastAPI backend; no Gemini/provider SDK or secret in browser code. |
+| Frontend | Separate `frontend/` browser client; HTML, CSS, and JavaScript | Lightweight, dependency-free assets served by FastAPI from the API origin; staff login uses an HttpOnly app-local session, never the API bearer token. No Gemini/provider SDK or secret in browser code. |
 | Logs | Python standard library JSON serialization and file I/O | JSON Lines at `logs/copilot.jsonl`; make parent directories, mask text recursively, and ignore runtime logs in Git. |
 | Evaluation | Python CLI runner over supplied JSONL datasets | Real-model evaluations only at planned checkpoints; fake-model tests remain the default and run without network. |
 | Tracing | LangSmith | Configure with environment variables only; use synthetic data and capture requested trace evidence. |
@@ -52,6 +52,10 @@ Use compatible versions resolved into the lock file. Review dependency changes a
 | `MODEL` | Exact `google_genai:` model identifier | Read from environment; no model string hardcoded in agent/store code. |
 | `STORE_TODAY` | Store's fixed business date (`2026-12-21`) | Used for deterministic delivery/refund calculations. |
 | `REQUESTS_PER_MINUTE` | Gemini rate limit | Configure under the free-tier cap; model calls pass through an in-memory limiter and retries. |
+| `STAFF_API_TOKEN` | Staff bearer authentication for API clients | Backend environment only; never place it in browser assets or requests. |
+| `STAFF_LOGIN_PASSWORD` | Staff panel login | Backend environment only; exchanged for a short-lived HttpOnly session cookie. |
+| `STAFF_SESSION_COOKIE_SECURE` | Staff session cookie transport | Defaults to `true`; set `false` only for local HTTP development. |
+| `FRONTEND_ORIGINS` | Additional trusted browser origins | Comma-separated origins; same-origin frontend hosting is preferred and wildcard origins are rejected. |
 | `LANGSMITH_TRACING` | Enable/disable tracing | Optional per environment; tests should not require it. |
 | `LANGSMITH_API_KEY` | LangSmith authentication | Environment only; never tracked or logged. |
 

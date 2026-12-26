@@ -14,6 +14,7 @@ specs/
   03-guardrails/
   04-triage/
   05-backend-api/
+  06-frontend/
 ```
 
 - `_templates/` has empty files to copy.

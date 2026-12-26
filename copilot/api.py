@@ -6,14 +6,17 @@ import os
 import secrets
 from pathlib import Path
 from threading import Lock
+import time
 from typing import Any, Literal, Sequence
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -29,6 +32,9 @@ from copilot.safety import mask_pii
 from copilot.store import Store
 
 _DEFAULT_LOG_PATH = Path("logs/copilot.jsonl")
+_FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+_STAFF_SESSION_COOKIE = "qb_staff_session"
+_STAFF_SESSION_TTL_SECONDS = 30 * 60
 
 
 class ChatRequest(BaseModel):
@@ -57,6 +63,12 @@ class ApprovalRequest(BaseModel):
 
     thread_id: UUID4
     decisions: list[StaffDecision]
+
+
+class StaffLoginRequest(BaseModel):
+    """Browser staff sign-in request."""
+
+    password: str
 
 
 def _error_payload(code: str, message: str) -> dict[str, dict[str, str]]:
@@ -153,6 +165,8 @@ def create_app(
     log_path: str | Path = _DEFAULT_LOG_PATH,
     staff_token: str | None = None,
     allowed_origins: Sequence[str] | None = None,
+    staff_login_password: str | None = None,
+    session_cookie_secure: bool | None = None,
 ) -> FastAPI:
     """Build an isolated API instance with injected test dependencies."""
     load_dotenv()
@@ -165,6 +179,22 @@ def create_app(
         raise RuntimeError(
             "STAFF_API_TOKEN is required to start the API service."
         )
+    resolved_staff_login_password = (
+        staff_login_password
+        if staff_login_password is not None
+        else os.environ.get("STAFF_LOGIN_PASSWORD", "")
+    )
+    if session_cookie_secure is None:
+        secure_setting = os.environ.get(
+            "STAFF_SESSION_COOKIE_SECURE", "true"
+        ).strip().casefold()
+        if secure_setting not in {"true", "false"}:
+            raise ValueError(
+                "STAFF_SESSION_COOKIE_SECURE must be true or false."
+            )
+        resolved_session_cookie_secure = secure_setting == "true"
+    else:
+        resolved_session_cookie_secure = session_cookie_secure
 
     if allowed_origins is None:
         origins = [
@@ -193,7 +223,10 @@ def create_app(
     app.state.store = active_store
     app.state.log_path = active_log_path
     app.state.pending_actions = {}
+    app.state.pending_actions_lock = Lock()
     app.state.thread_locks = {}
+    app.state.staff_sessions = {}
+    app.state.staff_sessions_lock = Lock()
     thread_locks_guard = Lock()
 
     def lock_for_thread(thread_id: str) -> Any:
@@ -210,25 +243,79 @@ def create_app(
 
     bearer_scheme = HTTPBearer(auto_error=False)
 
-    async def require_staff_auth(
-        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    ) -> None:
-        if (
-            credentials is None
-            or credentials.scheme.casefold() != "bearer"
-            or not secrets.compare_digest(
-                credentials.credentials.encode("utf-8"),
-                resolved_staff_token.encode("utf-8"),
+    def unauthorized() -> HTTPException:
+        return HTTPException(
+            status_code=401,
+            detail={
+                "code": "unauthorized",
+                "message": "Valid staff authorization is required.",
+            },
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    def require_same_origin(request: Request) -> None:
+        origin = request.headers.get("origin")
+        host = request.headers.get("host")
+        if origin is None or host is None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "cross_origin_request",
+                    "message": "This staff request must come from the same origin.",
+                },
             )
+
+        parsed_origin = urlsplit(origin)
+        expected_origin = urlsplit(f"{request.url.scheme}://{host}")
+        if (
+            parsed_origin.scheme.casefold() != expected_origin.scheme.casefold()
+            or parsed_origin.netloc.casefold() != expected_origin.netloc.casefold()
+            or parsed_origin.path not in {"", "/"}
+            or parsed_origin.query
+            or parsed_origin.fragment
         ):
             raise HTTPException(
-                status_code=401,
+                status_code=403,
                 detail={
-                    "code": "unauthorized",
-                    "message": "Valid staff authorization is required.",
+                    "code": "cross_origin_request",
+                    "message": "This staff request must come from the same origin.",
                 },
-                headers={"WWW-Authenticate": "Bearer"},
             )
+
+    def valid_session(request: Request) -> bool:
+        session_id = request.cookies.get(_STAFF_SESSION_COOKIE)
+        if not session_id:
+            return False
+
+        sessions: dict[str, float] = app.state.staff_sessions
+        with app.state.staff_sessions_lock:
+            expires_at = sessions.get(session_id)
+            if expires_at is None:
+                return False
+            if expires_at <= time.time():
+                sessions.pop(session_id, None)
+                return False
+        return True
+
+    async def require_staff_auth(
+        request: Request,
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    ) -> None:
+        if credentials is not None:
+            if (
+                credentials.scheme.casefold() == "bearer"
+                and secrets.compare_digest(
+                    credentials.credentials.encode("utf-8"),
+                    resolved_staff_token.encode("utf-8"),
+                )
+            ):
+                return
+            raise unauthorized()
+
+        if not valid_session(request):
+            raise unauthorized()
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            require_same_origin(request)
 
     @app.exception_handler(RequestValidationError)
     async def handle_request_validation_error(
@@ -284,11 +371,75 @@ def create_app(
             ),
         )
 
+    @app.post("/staff/login")
+    def staff_login(
+        login: StaffLoginRequest,
+        request: Request,
+    ) -> JSONResponse:
+        require_same_origin(request)
+        if not resolved_staff_login_password.strip():
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "staff_login_unavailable",
+                    "message": "Staff sign-in is not configured.",
+                },
+            )
+        if not secrets.compare_digest(
+            login.password.encode("utf-8"),
+            resolved_staff_login_password.encode("utf-8"),
+        ):
+            raise unauthorized()
+
+        now = time.time()
+        session_id = secrets.token_urlsafe(32)
+        sessions: dict[str, float] = app.state.staff_sessions
+        with app.state.staff_sessions_lock:
+            expired_sessions = [
+                key for key, expiry in sessions.items() if expiry <= now
+            ]
+            for key in expired_sessions:
+                sessions.pop(key, None)
+            sessions[session_id] = now + _STAFF_SESSION_TTL_SECONDS
+
+        response = JSONResponse({"ok": True})
+        response.set_cookie(
+            key=_STAFF_SESSION_COOKIE,
+            value=session_id,
+            max_age=_STAFF_SESSION_TTL_SECONDS,
+            httponly=True,
+            secure=resolved_session_cookie_secure,
+            samesite="strict",
+            path="/",
+        )
+        return response
+
+    @app.post("/staff/logout")
+    def staff_logout(request: Request) -> JSONResponse:
+        require_same_origin(request)
+        session_id = request.cookies.get(_STAFF_SESSION_COOKIE)
+        if session_id:
+            sessions: dict[str, float] = app.state.staff_sessions
+            with app.state.staff_sessions_lock:
+                sessions.pop(session_id, None)
+
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(
+            key=_STAFF_SESSION_COOKIE,
+            httponly=True,
+            secure=resolved_session_cookie_secure,
+            samesite="strict",
+            path="/",
+        )
+        return response
+
     def handle_chat(request: ChatRequest, thread_id: str) -> dict[str, Any]:
         pending_by_thread: dict[str, list[dict[str, Any]]] = (
             app.state.pending_actions
         )
-        if thread_id in pending_by_thread:
+        with app.state.pending_actions_lock:
+            has_pending = thread_id in pending_by_thread
+        if has_pending:
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -311,7 +462,8 @@ def create_app(
             config,
         )
         if pending_actions:
-            pending_by_thread[thread_id] = pending_actions
+            with app.state.pending_actions_lock:
+                pending_by_thread[thread_id] = pending_actions
             return {
                 "thread_id": thread_id,
                 "reply": None,
@@ -347,7 +499,10 @@ def create_app(
         pending_by_thread: dict[str, list[dict[str, Any]]] = (
             app.state.pending_actions
         )
-        pending_actions = pending_by_thread.get(thread_id)
+        with app.state.pending_actions_lock:
+            pending_actions = pending_by_thread.get(thread_id)
+            if pending_actions is not None:
+                pending_actions = list(pending_actions)
         if pending_actions is None:
             raise HTTPException(
                 status_code=409,
@@ -390,7 +545,8 @@ def create_app(
             config,
         )
         if next_pending_actions:
-            pending_by_thread[thread_id] = next_pending_actions
+            with app.state.pending_actions_lock:
+                pending_by_thread[thread_id] = next_pending_actions
             return {
                 "thread_id": thread_id,
                 "reply": None,
@@ -400,7 +556,8 @@ def create_app(
                 ],
             }
 
-        pending_by_thread.pop(thread_id, None)
+        with app.state.pending_actions_lock:
+            pending_by_thread.pop(thread_id, None)
         reply = _final_reply(agent, config)
         log_event(
             active_log_path,
@@ -430,6 +587,27 @@ def create_app(
             for ticket in active_store.list_tickets()
         ]
 
+    @app.get("/approvals", dependencies=[Depends(require_staff_auth)])
+    def list_approvals() -> list[dict[str, Any]]:
+        pending_by_thread: dict[str, list[dict[str, Any]]] = (
+            app.state.pending_actions
+        )
+        with app.state.pending_actions_lock:
+            pending_snapshot = [
+                (thread_id, list(actions))
+                for thread_id, actions in pending_by_thread.items()
+            ]
+        return [
+            {
+                "thread_id": thread_id,
+                "pending_approvals": [
+                    _approval_details(action, active_store)
+                    for action in actions
+                ],
+            }
+            for thread_id, actions in pending_snapshot
+        ]
+
     @app.get("/refunds", dependencies=[Depends(require_staff_auth)])
     def list_refunds() -> list[dict[str, Any]]:
         return [
@@ -440,5 +618,15 @@ def create_app(
     @app.get("/logs/summary", dependencies=[Depends(require_staff_auth)])
     def logs_summary() -> dict[str, int]:
         return summarize_logs(active_log_path)
+
+    @app.get("/", include_in_schema=False)
+    def frontend_index() -> FileResponse:
+        return FileResponse(_FRONTEND_DIR / "index.html")
+
+    app.mount(
+        "/assets",
+        StaticFiles(directory=_FRONTEND_DIR),
+        name="frontend-assets",
+    )
 
     return app
