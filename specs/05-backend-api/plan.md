@@ -81,6 +81,7 @@ contract.
 | `test_API2_pause_returns_only_pending_approval_details` | API-2b | `tests/test_api.py` |
 | `test_API3_approval_resumes_all_pending_actions` | API-3a | `tests/test_api.py` |
 | `test_API3_unknown_pending_approval_is_rejected` | API-3b | `tests/test_api.py` |
+| `test_API3_customer_cannot_continue_pending_thread` | API-3c | `tests/test_api.py` |
 | `test_API4_reject_does_not_issue_refund` | API-4a | `tests/test_api.py` |
 | `test_API4_approved_refund_rechecks_python_rules` | API-4b | `tests/test_api.py` |
 | `test_API5_staff_read_routes_return_safe_data` | API-5a | `tests/test_api.py` |

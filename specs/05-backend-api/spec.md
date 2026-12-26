@@ -23,12 +23,16 @@ Customer chat is public; staff-only operations require authorization.
 ## 3. Rules
 
 - **API-1:** `POST /chat` accepts a thread ID and one message and runs the same
-  guarded support agent used by the CLI.
+  guarded support agent used by the CLI. Thread IDs are UUIDv4 values to make
+  public thread identifiers unguessable.
 - **API-2:** A chat response contains the thread ID and exactly one safe
   outcome: a checked assistant reply or a list of pending approval details.
   Never expose unchecked model output.
 - **API-3:** `POST /approve` accepts a thread ID and one decision/reason pair
   per pending action; it resumes only that thread's pending approval.
+- **API-3c:** A customer cannot append a message to a thread paused for staff
+  approval; the API returns a generic conflict without revealing pending
+  approval details.
 - **API-4:** Rejecting a refund never invokes the refund operation. Approving
   resumes the existing human-in-the-loop flow, where Python rechecks all
   refund rules.
@@ -54,7 +58,7 @@ Customer chat is public; staff-only operations require authorization.
 
 ## 4. Acceptance criteria
 
-- **API-1a:** Given a valid `thread_id` and `message`, when `POST /chat` is
+- **API-1a:** Given a UUIDv4 `thread_id` and `message`, when `POST /chat` is
   called, then it executes the guarded agent with that thread ID and returns a
   response associated with the same thread.
 - **API-2a:** Given a completed agent turn, when the response is serialized,
@@ -70,6 +74,9 @@ Customer chat is public; staff-only operations require authorization.
 - **API-3b:** Given no pending approval for the thread, when approval is
   submitted, then the API returns a client error without resuming unrelated
   conversation state.
+- **API-3c:** Given a thread paused for staff approval, when a public chat
+  request targets that thread, then it returns HTTP 409 without invoking the
+  model or disclosing the pending action.
 - **API-4a:** Given a rejected refund request, when the staff decision is
   submitted, then the refund list remains unchanged and the rejection reason
   is recorded through the existing log contract.
@@ -107,6 +114,7 @@ Customer chat is public; staff-only operations require authorization.
   not an API-only bypass or a success-shaped default.
 - An approval decision without a reason, with an unsupported decision, or for
   a thread that is not paused is rejected and does not execute a refund.
+- A malformed or non-UUIDv4 thread ID is rejected before the agent runs.
 - The process may restart between a chat pause and staff approval; in-memory
   pending state is lost, and approval must fail explicitly.
 - Internal errors are reported without leaking raw exception details to the
