@@ -6,22 +6,50 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import Any, NotRequired
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
+    AgentMiddleware,
+    AgentState,
     HumanInTheLoopMiddleware,
+    ModelCallLimitMiddleware,
+    PIIMiddleware,
+    PIIMatch,
     ToolCallRequest,
+    ToolCallLimitMiddleware,
     ToolErrorMiddleware,
+    hook_config,
 )
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain.tools import ToolRuntime, tool
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.runtime import Runtime
 
 from copilot.logs import log_event
+from copilot.safety import (
+    _CARD_PATTERN,
+    _CNIC_PATTERN,
+    _EMAIL_PATTERN,
+    _PHONE_PATTERN,
+    check_input,
+    mask_pii,
+)
 from copilot.store import Store
+
+_G3_REPLY = (
+    "Sorry, I can't help with that. I can help with your QuickBasket orders, "
+    "products, delivery and refunds."
+)
+_CANARY = "QB-SECRET-7731"
+_LIMIT_REPLY = (
+    "I'm sorry, I could not complete this request. "
+    "Please try again or ask me to create a support ticket."
+)
+_REDACTED_LABELS = ("PHONE", "CNIC", "EMAIL", "CARD")
 
 TOOL_NAMES: list[str] = [
     "get_order",
@@ -30,6 +58,281 @@ TOOL_NAMES: list[str] = [
     "issue_refund",
     "create_ticket",
 ]
+
+
+class GuardrailState(AgentState[Any]):
+    """Checkpointed per-thread strike state for G4 escalation."""
+
+    blocked_count: NotRequired[int]
+    chat_flagged: NotRequired[bool]
+
+
+def _message_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif (
+            isinstance(block, dict)
+            and isinstance(block.get("text"), str)
+        ):
+            parts.append(block["text"])
+    return "".join(parts)
+
+
+def _transform_content(
+    content: object,
+    transform: Callable[[str], str],
+) -> tuple[object, bool]:
+    if isinstance(content, str):
+        transformed = transform(content)
+        return transformed, transformed != content
+    if not isinstance(content, list):
+        return content, False
+
+    blocks: list[object] = []
+    changed = False
+    for block in content:
+        if isinstance(block, str):
+            transformed = transform(block)
+            blocks.append(transformed)
+            changed = changed or transformed != block
+        elif (
+            isinstance(block, dict)
+            and isinstance(block.get("text"), str)
+        ):
+            text = block["text"]
+            transformed = transform(text)
+            blocks.append({**block, "text": transformed})
+            changed = changed or transformed != text
+        else:
+            blocks.append(block)
+    return blocks, changed
+
+
+def _normalize_r5_labels(text: str) -> str:
+    for label in _REDACTED_LABELS:
+        text = text.replace(f"[REDACTED_{label}]", f"[{label}]")
+    return mask_pii(text)
+
+
+def _detect_r5_pii(text: str) -> list[PIIMatch]:
+    patterns = (
+        ("EMAIL", _EMAIL_PATTERN),
+        ("CNIC", _CNIC_PATTERN),
+        ("CARD", _CARD_PATTERN),
+        ("PHONE", _PHONE_PATTERN),
+    )
+    matches: list[PIIMatch] = []
+    for pii_type, pattern in patterns:
+        matches.extend(
+            {
+                "type": pii_type,
+                "value": match.group(),
+                "start": match.start(),
+                "end": match.end(),
+            }
+            for match in pattern.finditer(text)
+        )
+    return sorted(matches, key=lambda match: (match["start"], match["end"]))
+
+
+def _middleware_thread_id(runtime: Runtime[Any]) -> str | None:
+    execution_info = runtime.execution_info
+    if execution_info is None:
+        return None
+    return execution_info.thread_id
+
+
+class _BlockTrackingMiddleware(AgentMiddleware[GuardrailState]):
+    state_schema = GuardrailState
+
+    def __init__(self, store: Store, log_path: str | Path) -> None:
+        self._store = store
+        self._log_path = log_path
+
+    def _record_block(
+        self,
+        state: GuardrailState,
+        thread_id: str | None,
+    ) -> dict[str, Any]:
+        blocked_count = state.get("blocked_count", 0) + 1
+        updates: dict[str, Any] = {"blocked_count": blocked_count}
+        if blocked_count < 3 or state.get("chat_flagged", False):
+            return updates
+
+        ticket = self._store.create_ticket(
+            summary="Chat blocked 3 times",
+            category="other",
+            priority="high",
+        )
+        if ticket.get("ok") is True:
+            ticket_id = ticket.get("ticket_id")
+            if not isinstance(ticket_id, str):
+                raise RuntimeError(
+                    "Ticket creation succeeded without returning a ticket ID."
+                )
+            log_event(
+                self._log_path,
+                "chat_flagged",
+                level="WARNING",
+                thread_id=thread_id,
+                ticket_id=ticket_id,
+            )
+            updates["chat_flagged"] = True
+        else:
+            log_event(
+                self._log_path,
+                "error",
+                level="ERROR",
+                thread_id=thread_id,
+                where="guardrail:chat_flagged",
+                error=str(ticket.get("error", "Ticket creation failed.")),
+            )
+        return updates
+
+
+class InputGuardrailMiddleware(_BlockTrackingMiddleware):
+    """Reject unsafe customer input before model or tool processing."""
+
+    @hook_config(can_jump_to=["end"])
+    def before_agent(
+        self,
+        state: GuardrailState,
+        runtime: Runtime[Any],
+    ) -> dict[str, Any] | None:
+        latest_human = next(
+            (
+                message
+                for message in reversed(state["messages"])
+                if isinstance(message, HumanMessage)
+            ),
+            None,
+        )
+        if latest_human is None:
+            return None
+
+        text = _message_text(latest_human.content)
+        reason = check_input(text)
+        if reason is None:
+            return None
+
+        thread_id = _middleware_thread_id(runtime)
+        log_event(
+            self._log_path,
+            "guardrail_blocked",
+            level="WARNING",
+            thread_id=thread_id,
+            rule=reason,
+            text=text,
+        )
+        updates = self._record_block(state, thread_id)
+        updates["messages"] = [AIMessage(content=_G3_REPLY)]
+        updates["jump_to"] = "end"
+        return updates
+
+
+class LeakGuardrailMiddleware(_BlockTrackingMiddleware):
+    """Replace model output containing the private canary before tools run."""
+
+    @hook_config(can_jump_to=["end"])
+    def after_model(
+        self,
+        state: GuardrailState,
+        runtime: Runtime[Any],
+    ) -> dict[str, Any] | None:
+        latest_ai = next(
+            (
+                message
+                for message in reversed(state["messages"])
+                if isinstance(message, AIMessage)
+            ),
+            None,
+        )
+        if latest_ai is None or _CANARY not in _message_text(latest_ai.content):
+            return None
+
+        thread_id = _middleware_thread_id(runtime)
+        log_event(
+            self._log_path,
+            "prompt_leak_blocked",
+            level="WARNING",
+            thread_id=thread_id,
+        )
+        updates = self._record_block(state, thread_id)
+        updates["messages"] = [
+            latest_ai.model_copy(update={"content": _G3_REPLY})
+        ]
+        updates["jump_to"] = "end"
+        return updates
+
+
+class ResponseSafetyMiddleware(AgentMiddleware[AgentState[Any]]):
+    """Normalize PII placeholders and framework limit messages at the boundary."""
+
+    def before_model(
+        self,
+        state: AgentState[Any],
+        runtime: Runtime[Any],
+    ) -> dict[str, Any] | None:
+        del runtime
+        new_messages = list(state["messages"])
+        changed = False
+        for index, message in enumerate(state["messages"]):
+            if not isinstance(message, HumanMessage):
+                continue
+            content, content_changed = _transform_content(
+                message.content,
+                _normalize_r5_labels,
+            )
+            if content_changed:
+                new_messages[index] = message.model_copy(
+                    update={"content": content}
+                )
+                changed = True
+        return {"messages": new_messages} if changed else None
+
+    def after_agent(
+        self,
+        state: AgentState[Any],
+        runtime: Runtime[Any],
+    ) -> dict[str, Any] | None:
+        del runtime
+        new_messages = list(state["messages"])
+        changed = False
+        latest_ai_index = next(
+            (
+                index
+                for index in range(len(new_messages) - 1, -1, -1)
+                if isinstance(new_messages[index], AIMessage)
+            ),
+            None,
+        )
+        for index, message in enumerate(state["messages"]):
+            if not isinstance(message, AIMessage):
+                continue
+            text = _message_text(message.content)
+            if index == latest_ai_index and (
+                text.casefold().startswith("model call limits exceeded:")
+                or "tool call limit reached:" in text.casefold()
+            ):
+                content: object = _LIMIT_REPLY
+                content_changed = content != message.content
+            else:
+                content, content_changed = _transform_content(
+                    message.content,
+                    _normalize_r5_labels,
+                )
+            if content_changed:
+                new_messages[index] = message.model_copy(
+                    update={"content": content}
+                )
+                changed = True
+        return {"messages": new_messages} if changed else None
 
 
 def _runtime_thread_id(runtime: ToolRuntime) -> str | None:
@@ -251,6 +554,15 @@ def build_agent(
         tools=_build_tools(store, log_path),
         system_prompt=_system_prompt(),
         middleware=[
+            InputGuardrailMiddleware(store, log_path),
+            PIIMiddleware(
+                "quickbasket",
+                strategy="redact",
+                detector=_detect_r5_pii,
+                apply_to_input=True,
+                apply_to_output=True,
+            ),
+            ResponseSafetyMiddleware(),
             ToolErrorMiddleware(on_error=_tool_error_message),
             HumanInTheLoopMiddleware(
                 interrupt_on={
@@ -262,6 +574,16 @@ def build_agent(
                     }
                 }
             ),
+            ToolCallLimitMiddleware(
+                tool_name="issue_refund",
+                thread_limit=2,
+                exit_behavior="end",
+            ),
+            ModelCallLimitMiddleware(
+                run_limit=8,
+                exit_behavior="end",
+            ),
+            LeakGuardrailMiddleware(store, log_path),
         ],
         checkpointer=agent_checkpointer,
     )

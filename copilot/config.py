@@ -12,6 +12,7 @@ from langchain_core.rate_limiters import InMemoryRateLimiter
 
 DEFAULT_STORE_TODAY = "2026-12-21"
 DEFAULT_REQUESTS_PER_MINUTE = 6
+DEFAULT_MODEL_TIMEOUT_SECONDS = 60
 
 
 def store_today() -> str:
@@ -21,7 +22,7 @@ def store_today() -> str:
 
 
 def get_model() -> BaseChatModel:
-    """Build the configured Gemini model with retries and an in-memory rate limit."""
+    """Build the configured Gemini model with bounded requests, retries, and rate limiting."""
     load_dotenv()
     model_name = os.getenv("MODEL", "").strip()
     api_key = os.getenv("GOOGLE_API_KEY", "").strip()
@@ -50,6 +51,7 @@ def get_model() -> BaseChatModel:
         api_key=api_key,
         retries=2,
         rate_limiter=rate_limiter,
+        timeout=DEFAULT_MODEL_TIMEOUT_SECONDS,
     )
 
 
