@@ -10,8 +10,8 @@
 | T3 | Add the standalone triage CLI command | T2 | Done |
 | T4 | Add triage scoring to the evaluation runner and report | T2 | Done |
 | T5 | Run targeted tests, full tests, diagnostics, and configured-model evaluation | T3, T4 | Done (provider timeout noted) |
-| T6 | Record validation evidence, commit implementation, and push the branch | T5 | In progress |
-| T7 | Pause for the user to open/merge the PR and delete the remote branch | T6 | Pending |
+| T6 | Record validation evidence, commit implementation, and push the branch | T5 | Done |
+| T7 | Pause for the user to open/merge the PR and delete the remote branch | T6 | Waiting for user |
 
 ## Task details
 
