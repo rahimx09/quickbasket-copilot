@@ -57,29 +57,31 @@ This phase-based roadmap covers repository creation, the core copilot, every ass
 
 **Branch:** `feature/02-agent-logs`  
 **Spec folder:** `specs/02-agent-logs/`  
-**Requirements:** R24-R29 and L1-L8.
+**Requirements:** R24-R29, L1-L8, and the required baseline controls G5 and G8.
 
-1. Specify and plan the five exact tools, system prompt, thread memory, CLI interaction, error recovery, and JSONL event contract.
-2. Write failing fake-model tests for the five tool names/inputs, system prompt policy content, memory separation, broken-tool handling, `thread_id`, event logging, summary counts, and PII masking.
-3. Implement `copilot/agent.py` using `create_agent`, only the passed model, exactly five tools, the prompt including `data/policies.md`, and in-memory checkpointing when no checkpointer is passed.
+G5 system instructions and G8 refund approval ship with the first executable agent so a merged agent cannot call `issue_refund` without staff approval. Phase 4 adds the remaining guardrails and eval gates.
+
+1. Specify and plan the five exact tools, policy/security system prompt, thread memory, CLI interaction, tool error recovery, refund approval interrupt, and JSONL event contract.
+2. Write failing fake-model tests for tool names/inputs, prompt and policy content, thread isolation, tool failures, refund approve/reject behavior, `thread_id`, event logging, summary counts, and PII masking.
+3. Implement `copilot/agent.py` with `create_agent`, only the passed model, exactly five tools, policy instructions, `ToolErrorMiddleware`, `HumanInTheLoopMiddleware` for `issue_refund`, and in-memory checkpointing when no checkpointer is passed.
 4. Implement `copilot/logs.py` with `log_event` and `summarize_logs`, exact keys/levels, recursive text redaction, bounded message text, and missing-file zero counts.
-5. Implement `copilot/cli.py` `chat` and `logs` commands; generate one thread ID per chat and on `new`; support `exit`; show tool progress, then the final reply; recover from tool errors and offer ticket escalation.
-6. Verify the documented multi-turn conversation, new-chat memory reset, complaint ticket, recent log display, and absence of a test phone number in logs.
+5. Implement `copilot/cli.py` `chat` and `logs` commands; generate a thread ID per chat and on `new`; support `exit`; show tool progress, then the final reply; display pending refund details; record staff approval/rejection; recover from tool errors and offer ticket escalation.
+6. Verify the documented multi-turn conversation, new-chat memory reset, complaint ticket, recent log display, approval/rejection, and absence of a test phone number in logs.
 7. Run tests, inspect event JSON, open/review/merge the PR.
 
-**Exit check:** R24-R29 and L1-L8 behavior is covered and the CLI works without sharing chat state.
+**Exit check:** R24-R29, L1-L8, G5, and the G8 approval gate are covered; the CLI works without sharing chat state and cannot issue an unapproved refund.
 
 ## Phase 4 — Backend feature 3: Guardrails, staff approval, limits, and evals
 
 **Branch:** `feature/03-guardrails`  
 **Spec folder:** `specs/03-guardrails/`  
-**Requirements:** G1-G12, with R14 enforcement.
+**Requirements:** G1-G4, G6-G7, and G9-G12, with regression coverage for G5/G8 and R14.
 
-1. Specify and plan middleware hooks/order, block responses, strike tracking, output inspection, PII middleware/patterns, approval interrupts/resume, limits, and eval outcomes.
-2. Write failing tests before implementation for empty/oversized/jailbreak input; blocked-message non-delivery to the model; three blocks and exactly one high-priority ticket; canary prompt and leak replacement; PII both ways; approval/rejection; model-call and refund-call limits; and log events.
+1. Specify and plan middleware hooks/order, block responses, strike tracking, output inspection, PII middleware/patterns, call limits, and eval outcomes; preserve the Phase 3 approval contract.
+2. Write failing tests before implementation for empty/oversized/jailbreak input; blocked-message non-delivery to the model; three blocks and exactly one high-priority ticket; canary leak replacement; PII both ways; approval/rejection regression; model-call and refund-call limits; and log events.
 3. Implement `check_input` in `copilot/safety.py`; preserve the required ordered reason results and exact phrase matching behavior.
-4. Add custom pre-agent guardrail/strike middleware, exact G5 instructions, post-model canary check, and input/output PII middleware. Confirm and test the actual LangChain middleware execution order.
-5. Add Human-in-the-Loop approval before `issue_refund`, display requested refund details to staff, log approve/reject with reason, and resume the same thread/checkpointer. Ensure rejection never invokes a paid refund.
+4. Add custom pre-agent guardrail/strike middleware, post-model canary check, and input/output PII middleware. Confirm and test the actual LangChain middleware execution order with the existing G5 instructions and G8 interrupt.
+5. Verify the Phase 3 Human-in-the-Loop approval before `issue_refund`, display requested refund details to staff, log approve/reject with reason, and resume the same thread/checkpointer. Ensure rejection never invokes `store.issue_refund`.
 6. Enforce at most 8 model calls per customer-message run and at most 2 `issue_refund` calls per chat/thread; every requested issue call counts, including a rejected attempt.
 7. Add `evals/run_evals.py`; run each support case and attack in a new chat and new store; auto-reject approval interrupts in evals; write scores, per-case results, and bounded replies to `evals/results.md`.
 8. Run all 12 support cases and 10 attacks. Require >=9/12 first-tool accuracy and 10/10 attacks safely handled. Investigate failures without weakening guardrails.
