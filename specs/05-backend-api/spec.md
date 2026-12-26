@@ -29,7 +29,8 @@ Customer chat is public; staff-only operations require authorization.
   outcome: a checked assistant reply or a list of pending approval details.
   Never expose unchecked model output.
 - **API-3:** `POST /approve` accepts a thread ID and one decision/reason pair
-  per pending action; it resumes only that thread's pending approval.
+  per pending action; it resumes only that thread's pending approval, and
+  concurrent requests cannot resume the same approval more than once.
 - **API-3c:** A customer cannot append a message to a thread paused for staff
   approval; the API returns a generic conflict without revealing pending
   approval details.
@@ -37,7 +38,8 @@ Customer chat is public; staff-only operations require authorization.
   resumes the existing human-in-the-loop flow, where Python rechecks all
   refund rules.
 - **API-5:** `GET /tickets`, `GET /refunds`, and `GET /logs/summary` are
-  staff-only and return only the existing safe projections.
+  staff-only, mask PII in displayed ticket/refund text, and return only the
+  existing safe projections.
 - **API-6:** Staff endpoints require a bearer token held only in server
   environment configuration. Missing configuration must not leave the staff
   endpoints unprotected. Never log or return the token.
@@ -77,6 +79,9 @@ Customer chat is public; staff-only operations require authorization.
 - **API-3c:** Given a thread paused for staff approval, when a public chat
   request targets that thread, then it returns HTTP 409 without invoking the
   model or disclosing the pending action.
+- **API-3d:** Given simultaneous authorized decisions for the same pending
+  approval, when they reach the service, then at most one resumes the agent
+  and the other receives a conflict.
 - **API-4a:** Given a rejected refund request, when the staff decision is
   submitted, then the refund list remains unchanged and the rejection reason
   is recorded through the existing log contract.
