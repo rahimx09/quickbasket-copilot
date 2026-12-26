@@ -49,6 +49,7 @@ Support staff need accurate order and product facts, safe refund decisions, and 
 - **R16:** Ticket categories are `order_status`, `refund`, `delivery_problem`, `product_question`, `complaint`, and `other`. Priorities are `low`, `normal`, `high`, and `urgent`.
 - **R17:** Successful tickets receive sequential `T-0001`, `T-0002`, ... IDs.
 - **R18:** Every store starts with no tickets or refunds and maintains its own independent ticket/refund records and sequences.
+- **TC-01:** When no explicit store date is provided, use the configured `STORE_TODAY` value through the setup contract.
 
 ## 4. Acceptance criteria
 
@@ -80,6 +81,7 @@ Support staff need accurate order and product facts, safe refund decisions, and 
 - **R16-a:** Given each listed category and priority, when used for ticket creation, then it is accepted; unsupported values are rejected.
 - **R17-a:** Given two valid tickets created in one store, when listed, then their IDs are `T-0001` and `T-0002` and each record has exactly the required fields.
 - **R18-a:** Given two new stores, when each is listed, then both start empty; when one receives a ticket or refund, then the other remains unchanged and its own first ID remains `T-0001` or `RF-0001`.
+- **TC-01-a:** Given the constructor date is omitted and the configured store date is 2026-12-21, when a date-bound refund is checked, then eligibility uses 2026-12-21.
 
 ## 5. Edge cases
 

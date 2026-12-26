@@ -93,6 +93,7 @@ All tests use supplied synthetic data or local synthetic strings, explicit dates
 | `test_R16_accepts_only_supported_ticket_categories_and_priorities` | R16-a | `tests/test_store.py` |
 | `test_R17_ticket_ids_are_sequential_and_records_have_exact_fields` | R17-a | `tests/test_store.py` |
 | `test_R18_store_instances_have_isolated_empty_state_and_sequences` | R18-a | `tests/test_store.py` |
+| `test_TC01_uses_configured_date_when_store_date_is_omitted` | TC-01-a | `tests/test_store.py` |
 
 ## 7. Risks
 
