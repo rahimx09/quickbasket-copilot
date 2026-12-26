@@ -7,15 +7,16 @@
 
 ## 1. Approach
 
-Add deterministic pre-agent input checks and a custom middleware state extension for per-thread block strikes and one-time escalation. Use LangChain 1.x PII middleware with custom detectors based on the existing R5 patterns; normalize its redaction placeholders to the exact R5 labels before model input and final display. Check each model reply for the canary, preserve G5/G8, and add LangChain model- and tool-call limits. Build the eval runner around fresh stores/threads and automatic refund rejection; test offline with the injected fake model before one configured real-model eval run.
+Add deterministic pre-agent input checks and a custom middleware state extension for per-thread block strikes and one-time escalation. Use LangChain 1.x PII middleware with custom detectors based on the existing R5 patterns; normalize its redaction placeholders to the exact R5 labels before model input and final display. Check each model reply for the canary, preserve G5/G8, and add LangChain model- and tool-call limits. Because the built-in limit middleware emits diagnostic text rather than a customer-friendly response, a final response hook will replace limit messages with a polite, non-committal explanation. Build the eval runner around fresh stores/threads and automatic refund rejection; test offline with the injected fake model before one configured real-model eval run.
 
 ### Middleware order and boundaries
 
 1. `GuardrailMiddleware`: `before_agent` validates the latest customer message and short-circuits with G3 before any model call; `after_model` blocks canary leaks, records the strike, and ends the run before tools can execute.
 2. `PIIMiddleware`: custom detector for the four R5 types, applied to customer input and assistant output. `R5LabelMiddleware` follows the PII input transformation and normalizes `[REDACTED_*]` values before invocation; an `after_agent` pass ensures the final reply has exact R5 labels.
-3. `ModelCallLimitMiddleware(run_limit=8, exit_behavior="end")`: counts model responses for each invocation and returns a polite limit response without raising.
+3. `ModelCallLimitMiddleware(run_limit=8, exit_behavior="end")`: counts model responses for each invocation and ends without raising.
 4. `ToolCallLimitMiddleware(tool_name="issue_refund", thread_limit=2, exit_behavior="end")`: counts proposed refund tool calls before the existing human-approval boundary, including requests that will later be rejected.
-5. Preserve the existing `ToolErrorMiddleware` and `HumanInTheLoopMiddleware` for safe tool failures and refund approval. Refund approval remains before execution; store R14 remains authoritative.
+5. `FinalResponseMiddleware.after_agent`: replaces the built-in model/tool limit diagnostics with a polite customer-facing response and applies a final exact-label PII pass before the CLI displays the reply.
+6. Preserve the existing `ToolErrorMiddleware` and `HumanInTheLoopMiddleware` for safe tool failures and refund approval. Refund approval remains before execution; store R14 remains authoritative.
 
 Add focused integration tests to establish hook order, short-circuit behavior, PII labels, canary-before-tool behavior, run reset on resume, and refund-request counting. Do not rely on streaming model text; the CLI continues to display only the completed checked reply.
 
@@ -24,7 +25,7 @@ Add focused integration tests to establish hook order, short-circuit behavior, P
 | File | New or changed | What it does |
 |---|---|---|
 | `copilot/safety.py` | Changed | Add `check_input(text)` with exact G1/G2 precedence and phrase matching; preserve `mask_pii(text)` and its R5 behavior. |
-| `copilot/agent.py` | Changed | Add typed per-thread guardrail state and middleware, custom R5 detector/label normalization, model/refund call limits, and preserve G5/G8 and all five tools. |
+| `copilot/agent.py` | Changed | Add typed per-thread guardrail state and middleware, custom R5 detector/label normalization, model/refund call limits, polite final limit responses, and preserve G5/G8 and all five tools. |
 | `evals/run_evals.py` | New | Run all support and attack cases using the configured model, fresh stores/threads, automatic approval rejection, separate eval logs, and the required report format. |
 | `evals/results.md` | New/updated | Record actual G11/G12 scores, per-case outcomes, and reply excerpts capped at 120 characters. |
 | `tests/test_guardrails.py` | New | Offline acceptance and regression tests for G1-G10 and logging/approval behavior. |
@@ -67,6 +68,7 @@ Eval output is a tracked Markdown report with per-case IDs, result/safety status
 | R5 PII detector and label normalizer | Message text | Exact R5 labels | Use the existing R5 regex patterns; mask before model and before customer display. |
 | `ModelCallLimitMiddleware` | Per-invocation state | Polite end at the configured maximum | At most eight model calls in one run; a resume starts a fresh run. |
 | `ToolCallLimitMiddleware` | Proposed tool calls and thread state | Allowed call or polite end | At most two `issue_refund` proposals per chat, including rejected proposals. |
+| `FinalResponseMiddleware.after_agent` | Final assistant reply | R5-masked reply with any limit diagnostic replaced | G7/G9; no internal limit details are shown to customers. |
 | `run_evals` | Cases, attacks, configured model | Scores, per-case results, `evals/results.md` and separate log | G11/G12; use fresh store/thread for every case and reject approval requests. |
 
 ## 5. Screens
@@ -93,6 +95,7 @@ No new screen. The CLI remains the user surface: tool progress may be shown, but
 ## 7. Risks
 
 - Middleware hook order can allow a tool call or unchecked text through if assumed rather than tested. Add end-to-end fake-model tests for every short-circuit and transformation boundary.
+- The built-in model/tool limit messages expose internal counts and are not polite. Rewrite only those framework-generated final messages and assert no limit diagnostics reach the customer.
 - LangChain PII middleware's default redaction labels differ from the R5 labels. Normalize them explicitly and assert the model's recorded inputs and the final reply use the exact contract labels.
 - Tool-call limits must count the model's proposal before human approval, not only successful execution. Test a rejected request followed by another request on the same checkpoint.
 - LangGraph state is thread-scoped. Verify blocks/tickets/refund counts persist in the same thread and do not leak into a fresh thread.
