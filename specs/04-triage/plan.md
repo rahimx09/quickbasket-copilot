@@ -2,7 +2,7 @@
 
 **Branch:** `bonus/triage`
 **Feature spec:** [spec.md](./spec.md)
-**Status:** Planned
+**Status:** In progress
 
 ## Objective
 

@@ -4,13 +4,13 @@
 
 | ID | Task | Depends on | Status |
 | --- | --- | --- | --- |
-| T0 | Check and commit the Phase 5 specification | — | In progress |
-| T1 | Add offline contract and rule tests | T0 | Pending |
-| T2 | Implement the structured triage service and deterministic rules | T1 | Pending |
-| T3 | Add the standalone triage CLI command | T2 | Pending |
-| T4 | Add triage scoring to the evaluation runner and report | T2 | Pending |
-| T5 | Run targeted tests, full tests, diagnostics, and configured-model evaluation | T3, T4 | Pending |
-| T6 | Record validation evidence, commit implementation, and push the branch | T5 | Pending |
+| T0 | Check and commit the Phase 5 specification | — | Done |
+| T1 | Add offline contract and rule tests | T0 | Done |
+| T2 | Implement the structured triage service and deterministic rules | T1 | Done |
+| T3 | Add the standalone triage CLI command | T2 | Done |
+| T4 | Add triage scoring to the evaluation runner and report | T2 | Done |
+| T5 | Run targeted tests, full tests, diagnostics, and configured-model evaluation | T3, T4 | Done (provider timeout noted) |
+| T6 | Record validation evidence, commit implementation, and push the branch | T5 | In progress |
 | T7 | Pause for the user to open/merge the PR and delete the remote branch | T6 | Pending |
 
 ## Task details

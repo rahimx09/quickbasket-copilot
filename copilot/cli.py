@@ -18,6 +18,7 @@ from copilot.config import get_model
 from copilot.logs import log_event, summarize_logs
 from copilot.safety import mask_pii
 from copilot.store import Store
+from copilot.triage import triage_message
 
 LOG_PATH = Path("logs/copilot.jsonl")
 
@@ -233,6 +234,26 @@ def chat() -> int:
     return 0
 
 
+def triage(text: str) -> int:
+    """Classify one customer message and print its structured result."""
+    try:
+        model = get_model()
+    except (RuntimeError, ValueError) as error:
+        log_event(
+            LOG_PATH,
+            "error",
+            level="ERROR",
+            where="config",
+            error=type(error).__name__,
+        )
+        print(f"Configuration error: {error}", file=sys.stderr)
+        return 1
+
+    result = triage_message(text, model)
+    print(json.dumps(result.model_dump(), ensure_ascii=False, indent=2))
+    return 0
+
+
 def show_logs(last: int | None = None) -> int:
     """Print the exact summary or the requested number of recent log events."""
     if last is None:
@@ -254,9 +275,14 @@ def show_logs(last: int | None = None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parse the documented chat and log commands."""
+    """Parse the documented triage, chat, and log commands."""
     parser = argparse.ArgumentParser(prog="copilot")
     commands = parser.add_subparsers(dest="command", required=True)
+    triage_parser = commands.add_parser(
+        "triage",
+        help="classify one customer support message",
+    )
+    triage_parser.add_argument("message")
     commands.add_parser("chat", help="start the QuickBasket support chat")
     logs_parser = commands.add_parser("logs", help="show support chat logs")
     logs_parser.add_argument(
@@ -267,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     arguments = parser.parse_args(argv)
 
+    if arguments.command == "triage":
+        return triage(arguments.message)
     if arguments.command == "chat":
         return chat()
     return show_logs(arguments.last)
