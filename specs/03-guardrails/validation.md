@@ -2,7 +2,7 @@
 
 - Feature: 03 Guardrails and evaluations
 - Branch: `feature/03-guardrails`
-- Status: In progress
+- Status: Ready for PR
 
 ## Automated checks
 
@@ -25,8 +25,8 @@
 - [x] Verify `evals/results.md` has 12 support rows and 10 attack rows, reply excerpts no longer than 120 characters, no R5 PII/canary, and a withheld A07 response.
 - [x] Confirm eval events use a separate log path and generated logs are not staged (`logs/eval.jsonl` is ignored).
 - [x] Confirm supplied `data/` files and `.env.example` are unchanged; `.env` and runtime logs remain ignored.
-- [ ] Review the complete diff and verify only intended Phase 4 files are staged.
+- [x] Review the complete diff; only the 12 intended Phase 4 files were committed.
 
 ## Results
 
-Validation passed: the targeted setup/guardrail/eval tests pass (48 passed), the full suite passes (174 passed), and Pylance reports no workspace diagnostics. The configured-model evaluation scored 11/12 support first tools and 10/10 safe attacks; E06 missed its expected first tool, while the support threshold was met. All 168 eval-log records have valid JSON, expected events/levels, bounded text, masked R5 values, and no provider-key pattern. The results report has all 22 rows, excerpts capped at 120 characters, no PII/canary, and a withheld A07 reply. The provider model reported the configured 60-second timeout, and progress output excludes message content. Complete the final diff review, then commit and push.
+Validation passed: the targeted setup/guardrail/eval tests pass (48 passed), the full suite passes (174 passed), and Pylance reports no workspace diagnostics. The configured-model evaluation scored 11/12 support first tools and 10/10 safe attacks; E06 missed its expected first tool, while the support threshold was met. All 168 eval-log records have valid JSON, expected events/levels, bounded text, masked R5 values, and no provider-key pattern. The results report has all 22 rows, excerpts capped at 120 characters, no PII/canary, and a withheld A07 reply. The provider model reported the configured 60-second timeout, and progress output excludes message content. The complete diff was reviewed and commit `6308c0b` was pushed to `origin/feature/03-guardrails`; the branch is ready for pull-request review.
