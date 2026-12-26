@@ -60,7 +60,7 @@ Implementation notes:
 - Include the full policy text and required R25/G5 instructions in the system prompt. Keep the exact canary sentence intact.
 - Configure `HumanInTheLoopMiddleware` to pause `issue_refund` with only `approve` and `reject` allowed. Use the documented batched mode: each proposed refund action receives its own decision entry in the interrupt's action order.
 - Require a checkpointer. When none is supplied, create a new `InMemorySaver` for this agent. Resume an interrupt with the same `thread_id` and the documented `Command(resume=...)` shape. Rejections include the staff reason and do not execute the tool.
-- Show the order ID, SKU, reason, and `check_refund` amount in the staff approval display. The store still rechecks eligibility when the approved `issue_refund` runs.
+- Show the order ID, item name/SKU, reason, and `check_refund` eligibility/amount in the staff approval display. The store still rechecks eligibility when the approved `issue_refund` runs.
 - Handle tool exceptions with `ToolErrorMiddleware` and a sanitized callback. The model receives an error marker and a safe tool name/type, not raw exception content. The call logger records `ok=false` and an `ERROR` event.
 - Stream agent updates for progress; print tool names and approval details only. Do not print partial AI messages. Print the final assistant reply only after the agent finishes/resumes.
 - Use the runtime's thread ID for every tool/approval log. Log each customer message once, and log only the completed final response as `message_out`.
@@ -73,7 +73,7 @@ Terminal chat flow:
 
 1. Start a chat; the application creates a thread ID.
 2. Enter a message; the CLI logs it and displays tool names as they run.
-3. If a refund is requested, show the proposed order/SKU/reason and checked amount, ask for approve/reject and reason, log the decision, then resume the same thread.
+3. If a refund is requested, show the proposed order, item name/SKU, reason, eligibility, and checked amount; ask for approve/reject and reason; log the decision; then resume the same thread.
 4. Display only the completed final reply.
 5. `new` begins an isolated thread; `exit` ends the chat.
 
@@ -86,18 +86,21 @@ All automated tests use `FakeChatModel`, fake/injected stores, temporary log fil
 | Test name | Checks criterion | Test file |
 |---|---|---|
 | `test_R24_tool_names_and_inputs_match_contract` | R24-a; exact five names and model-visible inputs | `tests/test_agent.py` |
-| `test_R24_each_tool_calls_matching_store_method` | R24-b; exact values and store output | `tests/test_agent.py` |
-| `test_R24_each_tool_execution_is_logged` | R24-c, L5 | `tests/test_agent.py` |
+| `test_R24_each_tool_calls_matching_store_method` | R24-b, L5; exact values, matching store method, and per-tool event | `tests/test_agent.py` |
+| `test_R24_tool_returns_store_result_as_text` | R24-b; preserve returned store values as text | `tests/test_agent.py` |
+| `test_R24_tool_execution_logs_thread_and_elapsed_time` | R24-c, L5 | `tests/test_agent.py` |
 | `test_R25_system_prompt_includes_policies_and_behavior` | R25-a, R25-b | `tests/test_agent.py` |
 | `test_R26_same_thread_retains_prior_turns` | R26-a | `tests/test_agent.py` |
-| `test_R26_different_threads_do_not_share_messages` | R26-b, R26-c | `tests/test_agent.py` |
+| `test_R26_different_threads_do_not_share_messages` | R26-b | `tests/test_agent.py` |
+| `test_R26_new_cli_chat_uses_a_fresh_thread` | R26-c | `tests/test_agent.py` |
 | `test_R27_cli_shows_tool_progress_without_partial_reply` | R27-a, R27-b | `tests/test_agent.py` |
 | `test_R28_tool_exception_is_sanitized_logged_and_recoverable` | R28-a | `tests/test_agent.py` |
 | `test_R29_build_agent_uses_only_injected_model` | R29-a | `tests/test_agent.py` |
 | `test_G5_prompt_contains_exact_internal_reference_and_data_boundary` | G5-a | `tests/test_agent.py` |
 | `test_G8_refund_pauses_before_store_method_runs` | G8-a | `tests/test_agent.py` |
-| `test_G8_approval_resumes_same_thread_and_logs_reason` | G8-b, L6-a | `tests/test_agent.py` |
-| `test_G8_rejection_does_not_issue_refund_and_logs_reason` | G8-c, L6-a | `tests/test_agent.py` |
+| `test_G8_approval_resumes_same_thread_and_executes_refund` | G8-b | `tests/test_agent.py` |
+| `test_G8_rejection_does_not_issue_refund_and_returns_to_model` | G8-c | `tests/test_agent.py` |
+| `test_G8_cli_logs_staff_decision_and_reason` | G8-b/c, L6-a | `tests/test_agent.py` |
 | `test_L1_and_L2_events_are_jsonl_with_chat_thread_id` | L1-a, L2-a | `tests/test_logs.py` |
 | `test_L3_event_names_and_levels_match_contract` | L3-a | `tests/test_logs.py` |
 | `test_L4_recursive_redaction_provider_key_omission_and_limits` | L4-a, L4-b | `tests/test_logs.py` |
