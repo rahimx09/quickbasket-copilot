@@ -9,16 +9,17 @@
 Expose the existing guarded agent through an application factory. Keep one
 injected model, store, checkpointer, and log path in each app instance, and
 use the thread ID consistently for chat and approval resume. Customer chat
-stays public; protect staff routes with a constant-time-checked bearer token
-from server environment configuration. Restrict CORS to configured origins
-and keep all state in memory.
+stays public; staff routes retain constant-time-checked bearer authentication.
+The frontend milestone adds same-origin, server-managed sessions and a
+protected pending-approval projection without sending the bearer token to the
+browser. Restrict CORS to configured origins and keep all state in memory.
 
 ## 2. Files
 
 | File | New or changed | What it does |
 |---|---|---|
-| `copilot/api.py` | New | Create the API application, dependencies, request/response schemas, auth dependency, and five routes. |
-| `tests/test_api.py` | New | Test route behavior, authorization, errors, approval resume, guardrail parity, and isolated state offline. |
+| `copilot/api.py` | New | Create the API application, dependencies, request/response schemas, auth dependency, and the chat/approval/staff routes; later extend it with same-origin sessions and a safe pending queue. |
+| `tests/test_api.py` | New | Test route behavior, bearer authorization, errors, approval resume, guardrail parity, and isolated state offline; later extend it for browser sessions. |
 | `pyproject.toml` | Changed | Add the approved API and test-client packages. |
 | `uv.lock` | Changed | Lock the added packages and compatible transitive dependencies. |
 | `.env.example` | Changed | Document `STAFF_API_TOKEN` and trusted frontend-origin configuration without real values. |
@@ -54,9 +55,11 @@ Staff decision request:
 {"thread_id":"thread-123","decisions":[{"decision":"reject","reason":"Not eligible"}]}
 ```
 
-The staff credential is supplied as an HTTP `Authorization: Bearer ...`
-header and is never part of a JSON request or response. Approval details must
-be privacy-masked and sufficient for an informed staff decision.
+Non-browser staff clients supply the staff credential as an HTTP
+`Authorization: Bearer ...` header; it is never part of a response. The
+frontend milestone adds a separate staff login password and opaque,
+server-managed cookie session. Approval details must be privacy-masked and
+sufficient for an informed staff decision.
 
 ## 4. Functions
 
@@ -65,13 +68,13 @@ be privacy-masked and sufficient for an informed staff decision.
 | `create_app` | Optional injected model, store, checkpointer, log path, staff token, and allowed origins; production defaults read configured values | FastAPI application | Fail if required production model/token configuration is missing; keep state per app instance. |
 | Chat endpoint | Thread ID and message | Checked reply or pending approvals envelope | Use `HumanMessage`, the same agent, and `thread_id`; never expose unchecked text. Empty/oversized messages must still reach existing guardrails. |
 | Approval endpoint | Thread ID and one decision/reason pair per pending action | Checked reply or next pending approvals envelope | Require bearer auth; validate the decision count and resume only the matching pending thread with LangGraph `Command`. |
-| Staff auth dependency | Authorization header | Authorized request or HTTP 401 | Compare using `secrets.compare_digest`; never include the token in logs/errors or frontend assets. |
-| Ticket/refund/log endpoints | Staff bearer header | Existing safe projections/summary | Require authentication before reading store/log data. |
+| Staff auth dependency | Bearer header; later also app-local session cookie | Authorized request or HTTP 401 | Compare bearer credentials using `secrets.compare_digest`; never include the token in logs/errors or frontend assets. |
+| Ticket/refund/log endpoints | Staff bearer header; later also session cookie | Existing safe projections/summary | Require authentication before reading store/log data. |
 
 ## 5. Screens
 
 No screens in this API phase. The later frontend uses the documented JSON
-contract.
+contract and adds session-based browser auth without removing bearer support.
 
 ## 6. Test plan
 
@@ -91,11 +94,14 @@ contract.
 | `test_API9_thread_state_is_isolated_and_in_memory` | API-9a | `tests/test_api.py` |
 | `test_API10_tests_run_with_fakes_and_cli_is_unchanged` | API-10a | `tests/test_api.py` |
 | `test_API11_cors_allows_configured_origins_only` | API-11a | `tests/test_api.py` |
+| `test_UI3_login_creates_opaque_staff_session` | API-12a | `tests/test_api.py` (frontend phase) |
+| `test_UI6_pending_approval_queue_returns_safe_projection` | API-13a | `tests/test_api.py` (frontend phase) |
 
 ## 7. Risks
 
 - **Unauthorized staff operations:** require bearer auth on every staff route,
-  fail closed when token configuration is missing, and test missing/invalid
+  later accept only server-managed sessions for browser callers, fail closed
+  when token/login configuration is missing, and test missing/invalid
   credentials.
 - **Unsafe approval response:** return only safe approval metadata; do not
   serialize raw interrupt state or model messages.

@@ -127,12 +127,13 @@ G5 system instructions and G8 refund approval ship with the first executable age
 **Directory:** `frontend/` (kept separate from backend code).
 
 1. Specify page flows, UI states, API payloads, error behavior, accessibility, and what information may be shown to customers versus staff.
-2. Implement a responsive chat page using only the FastAPI service. Support thread IDs, chat messages, progress/status, checked replies, and pending approval state.
-3. Implement a staff panel for approving/rejecting refunds with reasons and viewing tickets, refunds, and log summary.
-4. Keep Gemini credentials and all provider calls exclusively on the backend. Render customer/model text as text, not executable HTML.
-5. Add frontend checks for successful/blocked/error states and staff decisions; test API integration without a real model/key.
-6. Verify end-to-end message, pending refund, approval and rejection, log summary, responsive layout, keyboard accessibility, and no key in browser assets/network payloads.
-7. Open/review/merge the PR.
+2. Serve the responsive, dependency-free frontend from the FastAPI origin. Support UUIDv4 threads, chat messages, progress/status, checked replies, and generic pending-approval status.
+3. Add a staff login/session boundary: use a server-configured staff login password to issue an opaque HttpOnly SameSite cookie; keep `STAFF_API_TOKEN` server-only and retain bearer auth for API clients.
+4. Add an authenticated pending-approval queue and implement staff approve/reject with reasons, plus tickets, refunds, and log-summary views.
+5. Keep Gemini credentials and all provider calls exclusively on the backend. Render customer/model text as text, not executable HTML.
+6. Add offline frontend/API checks for successful/blocked/error states and staff decisions; test API integration without a real model/key.
+7. Verify end-to-end message, pending refund, approval and rejection, log summary, responsive layout, keyboard accessibility, and no key in browser assets/network payloads.
+8. Open/review/merge the PR.
 
 **Exit check:** browser client is separated, uses only backend endpoints, and presents only backend-checked responses.
 

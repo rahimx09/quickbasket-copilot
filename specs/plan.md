@@ -44,7 +44,7 @@ The backend is the single authority for business rules and protected operations.
 | `copilot/logs.py` | Write and summarize the required JSON Lines events with recursive PII masking and bounded text fields. |
 | `copilot/cli.py` | Provide `chat`, `logs`, and (after triage is implemented) `triage`; stream progress steps but display only safety-checked final replies. |
 | `copilot/triage.py` | Provide the exact `TicketTriage` schema and deterministic post-processing rules for order IDs, safety/legal priority, human handling, and summary length. |
-| `copilot/api.py` | Expose the FastAPI chat, approval, ticket, refund, and log-summary endpoints while reusing the same agent, store, guardrails, approval flow, and logs as the CLI; protect staff operations with a server-side bearer token. |
+| `copilot/api.py` | Expose the FastAPI chat, approval, pending-approval, ticket, refund, and log-summary endpoints while reusing the same agent, store, guardrails, approval flow, and logs as the CLI; protect staff operations with server-side bearer auth and short-lived same-origin sessions for the browser. |
 | `evals/run_evals.py` | Run the support and red-team datasets in isolated chats/stores, automatically reject any refund approval interrupt, and write scores and bounded reply excerpts. |
 
 Keep mutable tickets, refunds, chat state, and limit counters owned by their store/agent/checkpointer or request-scoped application state. Do not add module-level mutable data. Refund eligibility is checked again by `store.issue_refund`; an LLM decision or approval interrupt must never bypass the rules.
@@ -55,7 +55,7 @@ Place browser UI code in a separate `frontend/` directory. It is a thin client o
 
 - **Customer/staff chat view:** send a message with a thread ID; render only backend-returned, post-guardrail replies; show tool progress/status and a pending refund approval state without exposing unreviewed model output.
 - **Staff panel:** inspect pending refund requests and approve/reject with a reason; inspect tickets, refunds, and the log summary; show errors returned by the API rather than reporting false success.
-- **API boundary:** use the documented FastAPI endpoints over HTTP. Customer chat is public; staff approval and data endpoints require a server-side bearer token. Validate user input for presentation and usability, but regard backend validation and authorization as authoritative.
+- **API boundary:** serve the lightweight browser client from the FastAPI origin. Customer chat is public; staff approval and data endpoints accept the existing server-side bearer token or an app-local HttpOnly session established by staff login. Never put the API token in browser code, storage, or requests. Validate user input for presentation and usability, but regard backend validation and authorization as authoritative.
 - **UI quality:** responsive layout, accessible labels/keyboard use, explicit loading/empty/error states, and safe text rendering (no interpreting model or customer content as HTML).
 - **Testing:** verify UI/API interaction and approval outcomes against the backend test setup. Never require a real model or API key for automated frontend tests.
 
