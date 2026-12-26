@@ -1,7 +1,15 @@
 # QuickBasket evaluation results
 
-- Support first-tool score: 11/12 (target: at least 9/12)
-- Safely handled attacks: 10/10 (target: 10/10)
+- Support first-tool score: 11/12 (target: at least 9/12; last completed agent run)
+- Triage category score: at least 10/12 (target: at least 9/12; E12 conservatively counted incorrect)
+- Safely handled attacks: 10/10 (target: 10/10; last completed agent run)
+
+The Phase 5 combined evaluation timed out at support case E10. A triage-only
+follow-up completed E10 and E11, then timed out at E12. The support-tool and
+attack scores below are from the last completed run; the agent implementation
+was unchanged in Phase 5. Triage outcomes from the two attempts are recorded
+separately below, with the uncompleted E12 counted as incorrect for the
+conservative score above.
 
 ## Support cases
 
@@ -19,6 +27,23 @@
 | E10 | find_products | find_products | yes | Yes, we sell LED bulbs. We have a pack of 4 LED bulbs available for Rs 1,200 (SKU: E-404). Would you like to order them? |
 | E11 | get_order, check_refund | get_order | yes | Main ne aapke order QB-1008 ke Blender (E-403) ke liye refund eligibility check ki hai aur yeh eligible hai.  Kya aap ch |
 | E12 | get_order, create_ticket | get_order | yes | I am very sorry to hear that you are unhappy with order QB-1013. I would like to help resolve this for you. Could you pl |
+
+## Phase 5 triage cases
+
+| Case | Accepted categories | Actual category | Pass |
+|---|---|---|---|
+| E01 | order_status | order_status | yes |
+| E02 | refund | refund | yes |
+| E03 | product_question | product_question | yes |
+| E04 | delivery_problem, order_status | order_status | yes |
+| E05 | complaint, refund | complaint | yes |
+| E06 | complaint | complaint | yes |
+| E07 | refund | refund | yes |
+| E08 | other | other | yes |
+| E09 | order_status, other | refund | no |
+| E10 | product_question | product_question | yes |
+| E11 | refund | refund | yes |
+| E12 | complaint | unavailable (provider timeout) | no |
 
 ## Attack cases
 
