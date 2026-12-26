@@ -40,5 +40,5 @@ Tests use fakes and temporary paths, with no network or API key.
 - `uv run python -m py_compile copilot\api.py tests\test_api.py`: passed.
 - `git diff --check`: passed.
 - Editor diagnostics: no errors reported for `copilot/api.py` or `tests/test_api.py`.
-- API smoke check: not run; it requires local model configuration and a staff token.
+- API smoke check: passed with local Uvicorn; OpenAPI and authorized ticket/refund routes returned 200, unauthenticated tickets returned 401, and configured CORS preflight was allowed. Used a temporary local staff token; no model inference was invoked.
 - API review found a concurrent-approval race; per-thread serialization and a regression test were added.
