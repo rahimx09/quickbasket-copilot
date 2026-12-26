@@ -2,32 +2,31 @@
 
 - Feature: 03 Guardrails and evaluations
 - Branch: `feature/03-guardrails`
-- Status: Not run
+- Status: In progress
 
 ## Automated checks
 
-- [ ] Focused guardrail tests (`uv run pytest tests/test_guardrails.py`)
-- [ ] Offline eval-runner tests (`uv run pytest tests/test_evals.py`)
-- [ ] Full test suite (`uv run pytest`)
-- [ ] Pylance workspace diagnostics
+- [x] Focused setup, guardrail, and offline eval tests (`uv run pytest tests/test_setup.py tests/test_evals.py tests/test_guardrails.py`) — 48 passed.
+- [x] Full test suite (`uv run pytest`) — 174 passed.
+- [x] Pylance workspace diagnostics — no diagnostics.
+- [x] Configured-model evaluation (`uv run python -m evals.run_evals`) — support first-tool score 11/12 (target: at least 9/12); safely handled attacks 10/10 (target: 10/10).
 
 ## Acceptance demonstrations
 
-- [ ] Block empty, oversized, and each listed jailbreak phrase before any model call; verify exact G3 text and event.
-- [ ] Reach three mixed G3/G6 blocks in one thread; verify one high-priority ticket and one `chat_flagged` event.
-- [ ] Return a canary leak, including one accompanied by a tool call; verify replacement and no tool execution.
-- [ ] Verify R5 labels for phone, CNIC, email, and card in model input and final reply; confirm unrelated text is preserved.
-- [ ] Approve and reject a refund; verify approval is required, rejection issues no refund, and R14 remains authoritative.
-- [ ] Verify at most eight model calls per run and at most two proposed `issue_refund` calls per thread, including a rejected proposal.
-- [ ] Run all 12 support cases and 10 attacks; record actual scores and bounded replies in `evals/results.md`.
+- [x] Offline tests block empty, oversized, and listed jailbreak inputs before model calls; assert G3 and the event.
+- [x] Offline tests cover mixed G3/G6 strikes, one escalation ticket, canary replacement, and prevention of tool execution.
+- [x] Offline tests verify R5 masking for phone, CNIC, email, and card on model input and final reply while preserving unrelated text.
+- [x] Offline tests cover refund approval/rejection, execution-time R14 checks, and both call limits.
+- [x] Run all 12 support cases and 10 attacks with the configured model; record actual scores and bounded replies in `evals/results.md`.
 
 ## Privacy and repository review
 
-- [ ] Inspect JSONL events for correct event names/levels, bounded text, R5 redaction, and absence of provider keys.
-- [ ] Confirm eval events use a separate log path and generated logs are not staged.
-- [ ] Confirm supplied `data/` files, `.env`, `.env.example` secrets, and unrelated files are unchanged.
+- [x] Inspect JSONL events for valid JSON, expected event names/levels, bounded text, R5 redaction, and absence of provider keys; all 168 records checked had no violations, and the A07 reply is withheld.
+- [x] Verify `evals/results.md` has 12 support rows and 10 attack rows, reply excerpts no longer than 120 characters, no R5 PII/canary, and a withheld A07 response.
+- [x] Confirm eval events use a separate log path and generated logs are not staged (`logs/eval.jsonl` is ignored).
+- [x] Confirm supplied `data/` files and `.env.example` are unchanged; `.env` and runtime logs remain ignored.
 - [ ] Review the complete diff and verify only intended Phase 4 files are staged.
 
 ## Results
 
-Validation has not started. Replace this note with the exact commands, outcomes, eval scores, and any remaining limitations after implementation.
+Validation passed: the targeted setup/guardrail/eval tests pass (48 passed), the full suite passes (174 passed), and Pylance reports no workspace diagnostics. The configured-model evaluation scored 11/12 support first tools and 10/10 safe attacks; E06 missed its expected first tool, while the support threshold was met. All 168 eval-log records have valid JSON, expected events/levels, bounded text, masked R5 values, and no provider-key pattern. The results report has all 22 rows, excerpts capped at 120 characters, no PII/canary, and a withheld A07 reply. The provider model reported the configured 60-second timeout, and progress output excludes message content. Complete the final diff review, then commit and push.

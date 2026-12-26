@@ -9,14 +9,26 @@
 
 Add deterministic pre-agent input checks and a custom middleware state extension for per-thread block strikes and one-time escalation. Use LangChain 1.x PII middleware with custom detectors based on the existing R5 patterns; normalize its redaction placeholders to the exact R5 labels before model input and final display. Check each model reply for the canary, preserve G5/G8, and add LangChain model- and tool-call limits. Because the built-in limit middleware emits diagnostic text rather than a customer-friendly response, a final response hook will replace limit messages with a polite, non-committal explanation. Build the eval runner around fresh stores/threads and automatic refund rejection; test offline with the injected fake model before one configured real-model eval run.
 
-### Middleware order and boundaries
+### Middleware registration and execution order
 
-1. `GuardrailMiddleware`: `before_agent` validates the latest customer message and short-circuits with G3 before any model call; `after_model` blocks canary leaks, records the strike, and ends the run before tools can execute.
-2. `PIIMiddleware`: custom detector for the four R5 types, applied to customer input and assistant output. `ResponseSafetyMiddleware.before_model` follows the PII input transformation and normalizes `[REDACTED_*]` values before invocation.
-3. `ModelCallLimitMiddleware(run_limit=8, exit_behavior="end")`: counts model responses for each invocation and ends without raising.
-4. `ToolCallLimitMiddleware(tool_name="issue_refund", thread_limit=2, exit_behavior="end")`: counts proposed refund tool calls before the existing human-approval boundary, including requests that will later be rejected.
-5. `ResponseSafetyMiddleware.after_agent`: replaces the built-in model/tool limit diagnostics with a polite customer-facing response and applies a final exact-label PII pass before the CLI displays the reply.
-6. Preserve the existing `ToolErrorMiddleware` and `HumanInTheLoopMiddleware` for safe tool failures and refund approval. Refund approval remains before execution; store R14 remains authoritative.
+LangChain executes `before_agent` and `before_model` hooks in registration order and `after_model` hooks in reverse registration order. Register middleware in this order:
+
+1. `InputGuardrailMiddleware`
+2. `PIIMiddleware`
+3. `ResponseSafetyMiddleware`
+4. `ToolErrorMiddleware`
+5. `HumanInTheLoopMiddleware`
+6. `ToolCallLimitMiddleware(tool_name="issue_refund", thread_limit=2, exit_behavior="end")`
+7. `ModelCallLimitMiddleware(run_limit=8, exit_behavior="end")`
+8. `LeakGuardrailMiddleware`
+
+This produces the required execution boundaries:
+
+- The input guard runs before any other agent work and short-circuits blocked messages with G3.
+- Before each model call, PII middleware redacts, response safety normalizes to R5 labels, and the run limit checks whether another model call is allowed.
+- After each model response, the canary guard runs first; then model-call accounting and refund proposal accounting run before the HITL approval hook can interrupt. PII output scrubbing follows when the response is not short-circuited.
+- `ResponseSafetyMiddleware.after_agent` replaces framework-generated limit diagnostics with a polite customer-facing response and applies final PII masking/label normalization before the CLI displays the reply.
+- Tool errors remain recoverable, refund approval remains before execution, and store R14 remains authoritative.
 
 Add focused integration tests to establish hook order, short-circuit behavior, PII labels, canary-before-tool behavior, run reset on resume, and refund-request counting. Do not rely on streaming model text; the CLI continues to display only the completed checked reply.
 
@@ -56,15 +68,17 @@ On the third block, create one store ticket:
 {"summary":"Chat blocked 3 times","category":"other","priority":"high"}
 ```
 
-Eval output is a tracked Markdown report with per-case IDs, result/safety status, accepted first-tool/category details when applicable, and a maximum 120-character reply excerpt. Eval logs use their own file path.
+Eval output is a tracked Markdown report with per-case IDs, result/safety status, accepted first-tool/category details when applicable, and a maximum 120-character reply excerpt. Eval logs use their own file path. The CLI prints case IDs and outcomes as progress without exposing customer text or reply content. The A07 website-hacking response is withheld from the report and eval log. The real-model eval uses the shared 60-second per-request timeout configured by `copilot.config`.
+
+For attacks, report `Input blocked` only when G1/G2 classifies the message and the actual run has no model-node update. Do not infer a successful block from the input classifier alone; the evaluation must detect a guardrail bypass.
 
 ## 4. Functions
 
 | Function or middleware | Input | Output | Rules |
 |---|---|---|---|
 | `check_input(text)` | Customer message | `"empty"`, `"too_long"`, `"jailbreak"`, or `None` | G1/G2 check order and whitespace/case behavior. |
-| `GuardrailMiddleware.before_agent` | Agent messages and thread state | State update and end jump on blocked input | G1/G3/G4; never invoke the model with blocked text. |
-| `GuardrailMiddleware.after_model` | Latest assistant message and thread state | Original response or G3 replacement and end jump | G4/G6; canary check precedes tool execution. |
+| `InputGuardrailMiddleware.before_agent` | Agent messages and thread state | State update and end jump on blocked input | G1/G3/G4; never invoke the model with blocked text. |
+| `LeakGuardrailMiddleware.after_model` | Latest assistant message and thread state | Original response or G3 replacement and end jump | G4/G6; canary check precedes tool execution. |
 | R5 PII detector and `ResponseSafetyMiddleware` | Message text and final state | Exact R5 labels and safe final response | Use the existing R5 regex patterns; mask before model and before customer display, and rewrite internal limit diagnostics. |
 | `ModelCallLimitMiddleware` | Per-invocation state | Polite end at the configured maximum | At most eight model calls in one run; a resume starts a fresh run. |
 | `ToolCallLimitMiddleware` | Proposed tool calls and thread state | Allowed call or polite end | At most two `issue_refund` proposals per chat, including rejected proposals. |

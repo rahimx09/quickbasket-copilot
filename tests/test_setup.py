@@ -88,6 +88,7 @@ def test_S3_settings_are_read_from_environment(
     assert observed["model"] == "google_genai:unit-test-model"
     assert observed["retries"] == 2
     assert isinstance(observed["rate_limiter"], InMemoryRateLimiter)
+    assert observed["timeout"] == config.DEFAULT_MODEL_TIMEOUT_SECONDS
     assert "temperature" not in observed
 
 

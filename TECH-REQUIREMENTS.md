@@ -13,7 +13,7 @@ There is no starter code. You build everything with your AI coding tool, spec fi
   - **pip:** a virtual environment in `.venv` and a `requirements.txt` with exact versions (from `pip freeze`) on GitHub.
 - **S2:** The folders in section 2. The code package is `copilot/` at the top of the repository (not inside `src/`).
 - **S3:** Settings come from `.env` (section 3). `.env` is never on GitHub. `.env.example` (given) lists the settings with no secret values.
-- **S4:** `copilot/config.py` has `get_model()` and `store_today()`. `get_model()` makes the chat model named in `MODEL` with a few retries and a rate limiter that keeps to `REQUESTS_PER_MINUTE`. **Do not set the temperature**: Google advises keeping Gemini 3 models at their default (1.0), because lower values can cause loops, and LangChain already does this. If the key or the model name is missing, it stops with a clear message.
+- **S4:** `copilot/config.py` has `get_model()` and `store_today()`. `get_model()` makes the chat model named in `MODEL` with a 60-second per-request timeout, a few retries, and a rate limiter that keeps to `REQUESTS_PER_MINUTE`. **Do not set the temperature**: Google advises keeping Gemini 3 models at their default (1.0), because lower values can cause loops, and LangChain already does this. If the key or the model name is missing, it stops with a clear message.
 - **S5:** `python -m copilot.config` (with uv: `uv run python -m copilot.config`) makes one real call to the model and prints the reply. This is the only check that needs your key.
 - **S6:** `tests/fakes.py` has a **fake chat model** for tests. It returns replies you script in advance (plain text, or a tool call with a name and inputs), records every list of messages it receives, and works with LangChain's `create_agent` (so it must accept `bind_tools`). For the triage bonus it also returns scripted objects for structured output. It never uses the network. Note: LangChain's own `GenericFakeChatModel` cannot call tools inside `create_agent`, so you write your own small one.
 - **S7:** At least 3 setup tests: the data files load (25 orders, 20 products), the fake model works inside an agent that calls one tool, and the settings are read from the environment.
@@ -215,5 +215,6 @@ Read the official docs for each part (links in the assignment, Part 1). Notes:
 3. Each case runs in a new chat with a new store.
 4. Write `evals/results.md`: the scores, then a table per case with the result and the first 120 characters of the reply.
 5. Logs go to a separate file, for example `logs/eval.jsonl`.
+6. Print each case ID and its outcome as the evaluation runs; do not print customer messages or reply excerpts as progress.
 
 Evals use your free quota: run them once at the end of Feature 3, and again only after a real change.
