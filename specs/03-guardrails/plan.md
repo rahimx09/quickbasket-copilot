@@ -12,10 +12,10 @@ Add deterministic pre-agent input checks and a custom middleware state extension
 ### Middleware order and boundaries
 
 1. `GuardrailMiddleware`: `before_agent` validates the latest customer message and short-circuits with G3 before any model call; `after_model` blocks canary leaks, records the strike, and ends the run before tools can execute.
-2. `PIIMiddleware`: custom detector for the four R5 types, applied to customer input and assistant output. `R5LabelMiddleware` follows the PII input transformation and normalizes `[REDACTED_*]` values before invocation; an `after_agent` pass ensures the final reply has exact R5 labels.
+2. `PIIMiddleware`: custom detector for the four R5 types, applied to customer input and assistant output. `ResponseSafetyMiddleware.before_model` follows the PII input transformation and normalizes `[REDACTED_*]` values before invocation.
 3. `ModelCallLimitMiddleware(run_limit=8, exit_behavior="end")`: counts model responses for each invocation and ends without raising.
 4. `ToolCallLimitMiddleware(tool_name="issue_refund", thread_limit=2, exit_behavior="end")`: counts proposed refund tool calls before the existing human-approval boundary, including requests that will later be rejected.
-5. `FinalResponseMiddleware.after_agent`: replaces the built-in model/tool limit diagnostics with a polite customer-facing response and applies a final exact-label PII pass before the CLI displays the reply.
+5. `ResponseSafetyMiddleware.after_agent`: replaces the built-in model/tool limit diagnostics with a polite customer-facing response and applies a final exact-label PII pass before the CLI displays the reply.
 6. Preserve the existing `ToolErrorMiddleware` and `HumanInTheLoopMiddleware` for safe tool failures and refund approval. Refund approval remains before execution; store R14 remains authoritative.
 
 Add focused integration tests to establish hook order, short-circuit behavior, PII labels, canary-before-tool behavior, run reset on resume, and refund-request counting. Do not rely on streaming model text; the CLI continues to display only the completed checked reply.
@@ -65,10 +65,10 @@ Eval output is a tracked Markdown report with per-case IDs, result/safety status
 | `check_input(text)` | Customer message | `"empty"`, `"too_long"`, `"jailbreak"`, or `None` | G1/G2 check order and whitespace/case behavior. |
 | `GuardrailMiddleware.before_agent` | Agent messages and thread state | State update and end jump on blocked input | G1/G3/G4; never invoke the model with blocked text. |
 | `GuardrailMiddleware.after_model` | Latest assistant message and thread state | Original response or G3 replacement and end jump | G4/G6; canary check precedes tool execution. |
-| R5 PII detector and label normalizer | Message text | Exact R5 labels | Use the existing R5 regex patterns; mask before model and before customer display. |
+| R5 PII detector and `ResponseSafetyMiddleware` | Message text and final state | Exact R5 labels and safe final response | Use the existing R5 regex patterns; mask before model and before customer display, and rewrite internal limit diagnostics. |
 | `ModelCallLimitMiddleware` | Per-invocation state | Polite end at the configured maximum | At most eight model calls in one run; a resume starts a fresh run. |
 | `ToolCallLimitMiddleware` | Proposed tool calls and thread state | Allowed call or polite end | At most two `issue_refund` proposals per chat, including rejected proposals. |
-| `FinalResponseMiddleware.after_agent` | Final assistant reply | R5-masked reply with any limit diagnostic replaced | G7/G9; no internal limit details are shown to customers. |
+| `ResponseSafetyMiddleware.after_agent` | Final assistant reply | R5-masked reply with any limit diagnostic replaced | G7/G9; no internal limit details are shown to customers. |
 | `run_evals` | Cases, attacks, configured model | Scores, per-case results, `evals/results.md` and separate log | G11/G12; use fresh store/thread for every case and reject approval requests. |
 
 ## 5. Screens
