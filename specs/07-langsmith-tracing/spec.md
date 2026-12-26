@@ -46,6 +46,9 @@ behavior or sending real customer information to an external service.
 - **LS8:** A local trace failure or missing optional tracing configuration
   must not be reported as a successful trace, change the normal chat result,
   or block the application's ordinary untraced operation.
+- **LS9:** Each chat and evaluation run includes its application `thread_id`
+  in trace metadata; nested model and tool runs inherit that metadata so a
+  conversation can be inspected as one thread.
 
 ## 4. Acceptance criteria
 
@@ -70,6 +73,9 @@ behavior or sending real customer information to an external service.
 - **LS8-a:** Given tracing is disabled or not configured, when the CLI/API is
   used normally, then the existing user-facing behavior remains available
   without a LangSmith service.
+- **LS9-a:** Given a chat or evaluation run is traced, when its run tree is
+  inspected, then the root and nested model/tool runs include the same
+  application `thread_id` in metadata.
 
 ## 5. Edge cases
 
@@ -100,6 +106,7 @@ behavior or sending real customer information to an external service.
 ## 8. Change log
 
 - v1 (2026-12-26): First version, scoped to synthetic-only opt-in traces.
+- v2 (2026-12-26): Require thread metadata on traced conversations.
 
 ## References
 

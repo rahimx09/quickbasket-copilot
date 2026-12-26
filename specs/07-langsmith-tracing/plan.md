@@ -14,6 +14,10 @@ LangChain integration. Keep `LANGSMITH_TRACING=false` in the example
 configuration and force it off for every pytest run, even if a developer's
 local `.env` enables it.
 
+Pass the same application thread ID as both LangGraph checkpoint configuration
+and LangSmith metadata for every CLI, API, and evaluation invocation. Verify
+that LangSmith propagates the metadata through nested model and tool runs.
+
 The current official LangSmith setup requires a registered agent ID and
 environment along with the API key and tracing flag. Document the optional
 regional endpoint and workspace ID without giving them example secret values.
@@ -31,7 +35,10 @@ tests continue to use fake models and do not need this account.
 |---|---|---|
 | `.env.example` | Changed | Set tracing off by default and document optional LangSmith agent, environment, key, region, and workspace settings. |
 | `README.md` | Changed | Explain account setup, opt-in tracing, synthetic-only use, and how to disable tracing. |
+| `copilot/agent.py` | Changed | Provide a shared config containing both the checkpoint thread ID and trace metadata. |
+| `copilot/api.py`, `copilot/cli.py`, `evals/run_evals.py` | Changed | Use the shared thread config for every production and evaluation run. |
 | `tests/conftest.py` | New | Override `LANGSMITH_TRACING=false` for every pytest test so a local `.env` cannot trigger external trace uploads. |
+| `tests/test_tracing.py` | Changed | Assert that the shared thread config carries the ID in checkpoint configuration and trace metadata. |
 | `specs/tech_stack.md` | Changed | Document the current tracing configuration and no-new-dependency decision. |
 | `specs/roadmap.md` | Changed | Clarify agent/environment selection, opt-in behavior, and the evidence location for Phase 8. |
 | `specs/README.md` | Changed | List the new feature specification folder. |
@@ -62,6 +69,7 @@ include them in commits or screenshots.
 | Check | Acceptance criteria | Method |
 |---|---|---|
 | Pytest tracing isolation | LS1-a, LS7-a | Autouse pytest fixture sets tracing false before project `.env` loading; run the full suite with no LangSmith credential. |
+| Thread trace metadata | LS9-a | Offline-test the shared invocation config; inspect the authorized live traces to confirm root and nested model/tool runs carry the same thread ID. |
 | Configuration documentation | LS1-a, LS2-a | Review `.env.example` and README for opt-in defaults, current agent/environment variables, and secret handling. |
 | Safe-block trace | LS4-a | With an authorized local LangSmith setup, trace only supplied attack A01; verify exact G3 output and absence of model/tool runs. |
 | Approved-refund trace | LS3-a, LS5-a | With synthetic store data and an injected/approved test interaction, inspect the pending interrupt and approved result; verify one in-memory refund and no payment. |
