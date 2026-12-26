@@ -79,6 +79,7 @@ Use the exact configuration function names. Do not create a model in any future 
 | `test_S4_model_configuration_has_rate_limit_and_no_temperature_override` | AC-04 | `tests/test_setup.py` |
 | `test_S6_fake_model_records_messages_and_scripts_text` | AC-07, AC-09 | `tests/test_setup.py` |
 | `test_S6_fake_model_supports_scripted_structured_output` | AC-08 | `tests/test_setup.py` |
+| `test_S5_missing_model_configuration_prints_a_clear_error` | AC-06 | `tests/test_setup.py` |
 | `test_AGENTS_template_is_complete_and_contract_section_is_preserved` | AC-10 | Manual review/checklist |
 | `test_setup_commit_excludes_secrets_and_feature_code` | AC-11, AC-12 | Staged-diff review |
 
