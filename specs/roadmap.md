@@ -104,39 +104,26 @@ G5 system instructions and G8 refund approval ship with the first executable age
 
 **Exit check:** triage schema and rule behavior match the contract; tests are offline; eval includes triage score.
 
-## Phase 6 — Backend feature 5: Client-directed refund rule change
+## Phase 6 — Backend feature 5: FastAPI service
 
-**Branch:** `feature/05-client-change-card`  
-**Prerequisite:** the lead provides the client change card and the new rule.
+**Branch:** `feature/05-backend-api`
+**Spec folder:** `specs/05-backend-api/`
 
-1. Record the change card's rule, rationale, revised acceptance criteria, and a change-log entry in the feature specification before implementation.
-2. Review impact on store logic, prompt wording, tests, guardrail coverage, eval expectations, API responses, and frontend messages.
-3. Update only prior tests that conflict with the explicitly approved new rule; document each changed expectation and retain unrelated refund and guardrail tests.
-4. Add tests for new boundaries and regression behavior before changing code.
-5. Update the authoritative Python business-rule enforcement and any directly dependent documentation/prompts/UI; never rely on prompt-only enforcement.
-6. Run full tests and relevant evals; confirm no guardrail regression; open/review/merge the PR.
-
-**Exit check:** lead-approved change is traceable from spec to tests and implementation; all other refund/security invariants remain green.
-
-## Phase 7 — Backend feature 6: FastAPI service
-
-**Branch:** `feature/06-backend-api`
-
-1. Specify API request/response schemas, errors, thread lifecycle, approval interrupt/resume behavior, and security parity with CLI.
+1. Specify API request/response schemas, errors, thread lifecycle, approval interrupt/resume behavior, and security parity with CLI. Keep customer chat public and protect staff operations with a server-side bearer token.
 2. Add `fastapi`, `uvicorn`, and `httpx` to the selected dependency manifest/lock file.
 3. Implement `copilot/api.py` with:
    - `POST /chat` accepting `thread_id` and `message`, returning the checked reply or pending refund details.
-   - `POST /approve` accepting `thread_id`, `decision`, and `reason`, resuming the same chat and logging the decision.
+   - `POST /approve` accepting `thread_id` and one `decision`/`reason` pair per pending approval action, resuming the same chat and logging each decision.
    - `GET /tickets`, `GET /refunds`, and `GET /logs/summary`.
-4. Reuse the same backend agent, store, logs, guardrails, limits, and approval machinery; do not create an unguarded parallel path.
+4. Reuse the same backend agent, store, logs, guardrails, limits, and approval machinery; do not create an unguarded parallel path. Never log or return the staff token.
 5. Add FastAPI test-client tests with fake model, temporary log path, and isolated state for successful chat, blocked input, pending approval, approve/reject, read endpoints, tool error, and limit behavior.
 6. Verify API responses never include unchecked model output or secrets; run full tests; open/review/merge the PR.
 
 **Exit check:** all endpoints operate with the same safety and logging guarantees as the CLI; tests need no key.
 
-## Phase 8 — Frontend: customer chat and staff panel
+## Phase 7 — Frontend: customer chat and staff panel
 
-**Branch:** `feature/07-frontend`  
+**Branch:** `feature/06-frontend`
 **Directory:** `frontend/` (kept separate from backend code).
 
 1. Specify page flows, UI states, API payloads, error behavior, accessibility, and what information may be shown to customers versus staff.
@@ -149,9 +136,9 @@ G5 system instructions and G8 refund approval ship with the first executable age
 
 **Exit check:** browser client is separated, uses only backend endpoints, and presents only backend-checked responses.
 
-## Phase 9 — LangSmith tracing and trace evidence
+## Phase 8 — LangSmith tracing and trace evidence
 
-**Branch:** `feature/08-langsmith-tracing`
+**Branch:** `feature/07-langsmith-tracing`
 
 1. Configure LangSmith tracing with environment variables documented in `.env.example`; never hardcode a tracing key.
 2. Ensure traces use synthetic project data only and do not expose provider keys or unmasked PII.
@@ -161,9 +148,9 @@ G5 system instructions and G8 refund approval ship with the first executable age
 
 **Exit check:** traces are accessible in LangSmith, required screenshots exist, and no credentials or real customer information are present.
 
-## Phase 10 — GitHub Actions test check
+## Phase 9 — GitHub Actions test check
 
-**Branch:** `feature/09-github-actions`
+**Branch:** `feature/08-github-actions`
 
 1. Add a GitHub Actions workflow that runs on every push and pull request.
 2. Use the pinned dependency manifest/lock, install the project, and execute pytest without `GOOGLE_API_KEY`, `.env`, or model access.
@@ -172,7 +159,7 @@ G5 system instructions and G8 refund approval ship with the first executable age
 
 **Exit check:** CI is green on pushes and pull requests without a secret.
 
-## Phase 11 — Documentation, submission, and demonstration
+## Phase 10 — Documentation, submission, and demonstration
 
 **Branch:** `docs/readme`
 
@@ -185,7 +172,7 @@ G5 system instructions and G8 refund approval ship with the first executable age
 
 **Exit check:** clean clone works, docs reflect actual implementation and results, security checklist is clean, demo is explainable.
 
-## Phase 12 — Future RAG capability
+## Phase 11 — Future RAG capability
 
 **Branch/spec:** create a separately approved RAG feature branch and feature folder after the current assignment is complete.
 
@@ -208,7 +195,6 @@ GitHub starter repo
   -> chat agent/logs
   -> guardrails/approval/evals
   -> ticket triage
-  -> lead-provided client rule change
   -> FastAPI backend
   -> separate frontend
   -> LangSmith tracing

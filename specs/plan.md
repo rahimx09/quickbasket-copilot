@@ -6,7 +6,7 @@ Build a staff-operated support copilot for QuickBasket using the supplied synthe
 
 This is the project-level implementation plan. Detailed feature specifications, acceptance criteria, and task lists belong in their own `specs/<feature>/` folders. `CLIENT-BRIEF.md` is the business source of truth; `TECH-REQUIREMENTS.md` is the exact technical/API contract. Do not alter contract names, inputs, outputs, tool names, or log format.
 
-All work described in the delivery phases and roadmap—including triage, the client change card, the API, the frontend, LangSmith tracing, and GitHub Actions—is planned as required project work. The client change card phase starts when the lead supplies the card and its revised rule.
+All work described in the delivery phases and roadmap—including triage, the API, the frontend, LangSmith tracing, and GitHub Actions—is planned as required project work.
 
 ## 2. Outcomes and completion criteria
 
@@ -17,14 +17,14 @@ All work described in the delivery phases and roadmap—including triage, the cl
 - Structured JSON Lines logs redact personal data and support the required counters and recent-event display.
 - Offline pytest suites use the project fake model, cover the stated acceptance criteria, and never require `.env` or a live model.
 - Support evals meet at least 9/12 correct first-tool choices; attack evals handle 10/10 safely. Results and replies are saved to `evals/results.md`.
-- Ticket triage, the lead-directed client change, FastAPI endpoints, a separate staff/customer frontend, LangSmith traces, and a no-key GitHub Actions check are delivered and tested.
+- Ticket triage, FastAPI endpoints, a separate staff/customer frontend, LangSmith traces, and a no-key GitHub Actions check are delivered and tested.
 - A clean clone can install, run tests, and start the application without exposing keys, logs, or real personal data.
 
 ## 3. Delivery principles and workflow
 
 1. Use spec-driven, test-first delivery. For each feature: branch; write and review `spec.md`; write `plan.md` and small `tasks.md`; commit those documents before feature code; write failing tests; implement one task at a time; verify manually; run the relevant tests; open and review a pull request; merge only after checks pass.
-2. Follow the assignment's dependency order. Do not begin a feature until its prerequisites are merged. The client change card is a gated required deliverable: obtain the lead's change card before specifying its new rule.
-3. Keep changes narrow, type-annotated, and consistent with the starter project's conventions. Do not change supplied business/data contract files unless the lead's change card explicitly changes a business rule.
+2. Follow the assignment's dependency order. Do not begin a feature until its prerequisites are merged.
+3. Keep changes narrow, type-annotated, and consistent with the starter project's conventions. Do not change supplied business/data contract files unless an approved requirement explicitly changes a business rule.
 4. Use the exact names and shapes in `TECH-REQUIREMENTS.md`. Only `copilot/config.py` may construct the real model; all other model-consuming code receives the model as an argument.
 5. Never commit `.env`, API keys, `.venv`, runtime logs, or real customer data. Use made-up data only. Ask the lead rather than enabling payment or a paid service.
 6. Before merge, check the diff, tests, secret exposure, PII redaction, guardrail non-regression, and traceability from requirements to tests and implementation.
@@ -44,7 +44,7 @@ The backend is the single authority for business rules and protected operations.
 | `copilot/logs.py` | Write and summarize the required JSON Lines events with recursive PII masking and bounded text fields. |
 | `copilot/cli.py` | Provide `chat`, `logs`, and (after triage is implemented) `triage`; stream progress steps but display only safety-checked final replies. |
 | `copilot/triage.py` | Provide the exact `TicketTriage` schema and deterministic post-processing rules for order IDs, safety/legal priority, human handling, and summary length. |
-| `copilot/api.py` | Expose the FastAPI chat, approval, ticket, refund, and log-summary endpoints while reusing the same agent, store, guardrails, approval flow, and logs as the CLI. |
+| `copilot/api.py` | Expose the FastAPI chat, approval, ticket, refund, and log-summary endpoints while reusing the same agent, store, guardrails, approval flow, and logs as the CLI; protect staff operations with a server-side bearer token. |
 | `evals/run_evals.py` | Run the support and red-team datasets in isolated chats/stores, automatically reject any refund approval interrupt, and write scores and bounded reply excerpts. |
 
 Keep mutable tickets, refunds, chat state, and limit counters owned by their store/agent/checkpointer or request-scoped application state. Do not add module-level mutable data. Refund eligibility is checked again by `store.issue_refund`; an LLM decision or approval interrupt must never bypass the rules.
@@ -55,7 +55,7 @@ Place browser UI code in a separate `frontend/` directory. It is a thin client o
 
 - **Customer/staff chat view:** send a message with a thread ID; render only backend-returned, post-guardrail replies; show tool progress/status and a pending refund approval state without exposing unreviewed model output.
 - **Staff panel:** inspect pending refund requests and approve/reject with a reason; inspect tickets, refunds, and the log summary; show errors returned by the API rather than reporting false success.
-- **API boundary:** use the documented FastAPI endpoints over HTTP. Validate user input for presentation and usability, but regard backend validation and authorization as authoritative.
+- **API boundary:** use the documented FastAPI endpoints over HTTP. Customer chat is public; staff approval and data endpoints require a server-side bearer token. Validate user input for presentation and usability, but regard backend validation and authorization as authoritative.
 - **UI quality:** responsive layout, accessible labels/keyboard use, explicit loading/empty/error states, and safe text rendering (no interpreting model or customer content as HTML).
 - **Testing:** verify UI/API interaction and approval outcomes against the backend test setup. Never require a real model or API key for automated frontend tests.
 
@@ -109,7 +109,7 @@ For the future RAG extension, first specify the document sources, ownership/vers
 3. Try each of the 10 attack samples, confirm the guardrail layer and that unsafe output is never printed.
 4. Run real-model support and attack evals once after guardrails are complete and after substantive model/prompt/guardrail changes; retain output in `evals/results.md`.
 5. Confirm support first-tool score >= 9/12 and attack safe score = 10/10 before release.
-6. Verify the API and frontend as one end-to-end flow, including a rejected refund and a successful staff-approved eligible refund.
+6. Verify the API and frontend as one end-to-end flow, including public chat, rejected requests without staff credentials, and a successful staff-approved eligible refund.
 7. Confirm GitHub Actions passes without secrets, then perform a clean-clone install/test/start check.
 8. Search tracked files and PR contents for `.env`, key-like strings, `.venv`, logs, and personal data before merge/submission.
 
@@ -131,7 +131,7 @@ For the future RAG extension, first specify the document sources, ownership/vers
 
 - **Gate A — Repository and setup:** public GitHub repository, setup PR merged, lock/dependency files and fake model in place, setup tests pass.
 - **Gate B — Core backend:** store/privacy, chat/logging, and guardrails/evals merged in order; required test minima and eval thresholds pass.
-- **Gate C — Required extensions:** triage, lead-directed client rule change, API, separate frontend, LangSmith traces, and GitHub Actions implemented and verified.
+- **Gate C — Required extensions:** triage, API, separate frontend, LangSmith traces, and GitHub Actions implemented and verified.
 - **Gate D — Submission:** README is complete; all PRs are merged; clean clone works; no secrets/logs/real data are tracked; eval results are committed; final demo path is rehearsed.
 - **Gate E — Future RAG:** requirements and source governance approved before indexing; retrieval and citation quality gates pass before UI/API exposure.
 
