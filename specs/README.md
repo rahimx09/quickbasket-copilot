@@ -1,15 +1,19 @@
 # specs folder
 
-Each feature gets its own folder with 3 files:
+Each feature gets its own folder with a specification, implementation plan,
+task list, and validation record:
 
 ```
 specs/
   01-store-tools/
-    spec.md    WHAT we build and WHY (rules, acceptance criteria)
-    plan.md    HOW we build it (files, functions, LangChain parts, tests)
-    tasks.md   Small steps in order, each with a check
+    spec.md       WHAT we build and WHY (rules, acceptance criteria)
+    plan.md       HOW we build it (files, functions, tests)
+    tasks.md      Small steps in order, each with a check
+    validation.md Evidence of tests and acceptance checks
   02-agent-logs/
   03-guardrails/
+  04-triage/
+  05-backend-api/
 ```
 
 - `_templates/` has empty files to copy.
