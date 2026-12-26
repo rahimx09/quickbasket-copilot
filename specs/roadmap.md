@@ -141,11 +141,12 @@ G5 system instructions and G8 refund approval ship with the first executable age
 
 **Branch:** `feature/07-langsmith-tracing`
 
-1. Configure LangSmith tracing with environment variables documented in `.env.example`; never hardcode a tracing key.
-2. Ensure traces use synthetic project data only and do not expose provider keys or unmasked PII.
-3. Capture the required evidence of one safely blocked attack and one refund chat; store screenshots in the agreed project evidence location without committing secrets or logs.
-4. Verify tracing can be disabled and that normal tests remain offline and credential-free.
-5. Open/review/merge the PR.
+1. Configure the current LangSmith agent ID/environment and tracing flag in `.env.example`; keep tracing off by default and never hardcode a tracing key.
+2. Include each application's thread ID as trace metadata and confirm it is inherited by nested runs.
+3. Ensure traces use synthetic project data only and do not expose provider keys or unmasked PII.
+4. Capture the required evidence of supplied attack A01 being blocked and one approved synthetic QB-1003/E-401 refund; store reviewed screenshots in `specs/07-langsmith-tracing/evidence/` without committing secrets, public trace links, or logs.
+5. Verify tracing can be disabled and that normal tests force tracing off, remain offline, and require no LangSmith/provider credentials.
+6. Open/review/merge the PR.
 
 **Exit check:** traces are accessible in LangSmith, required screenshots exist, and no credentials or real customer information are present.
 

@@ -60,6 +60,13 @@ TOOL_NAMES: list[str] = [
 ]
 
 
+def thread_config(thread_id: str) -> dict[str, dict[str, str]]:
+    return {
+        "configurable": {"thread_id": thread_id},
+        "metadata": {"thread_id": thread_id},
+    }
+
+
 class GuardrailState(AgentState[Any]):
     """Checkpointed per-thread strike state for G4 escalation."""
 

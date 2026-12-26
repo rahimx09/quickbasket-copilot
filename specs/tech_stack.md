@@ -15,7 +15,7 @@
 | Frontend | Separate `frontend/` browser client; HTML, CSS, and JavaScript | Lightweight, dependency-free assets served by FastAPI from the API origin; staff login uses an HttpOnly app-local session, never the API bearer token. No Gemini/provider SDK or secret in browser code. |
 | Logs | Python standard library JSON serialization and file I/O | JSON Lines at `logs/copilot.jsonl`; make parent directories, mask text recursively, and ignore runtime logs in Git. |
 | Evaluation | Python CLI runner over supplied JSONL datasets | Real-model evaluations only at planned checkpoints; fake-model tests remain the default and run without network. |
-| Tracing | LangSmith | Configure with environment variables only; use synthetic data and capture requested trace evidence. |
+| Tracing | LangSmith | Existing LangChain tracing is opt-in through environment variables; address a registered agent/environment, include thread IDs in run metadata, use synthetic data only, and keep tracing disabled during tests. No additional dependency. |
 | CI | GitHub Actions | Install from `uv.lock` and run pytest on pushes and pull requests without provider credentials. |
 | Future retrieval | To be selected after a RAG-specific design | Keep current build free of embedding/vector dependencies; evaluate corpus size, freshness, citations, privacy, and hosting before selection. |
 
@@ -58,6 +58,10 @@ Use compatible versions resolved into the lock file. Review dependency changes a
 | `FRONTEND_ORIGINS` | Additional trusted browser origins | Comma-separated origins; same-origin frontend hosting is preferred and wildcard origins are rejected. |
 | `LANGSMITH_TRACING` | Enable/disable tracing | Optional per environment; tests should not require it. |
 | `LANGSMITH_API_KEY` | LangSmith authentication | Environment only; never tracked or logged. |
+| `LANGSMITH_AGENT_ID` | Registered LangSmith agent to receive traces | Environment only; configure only for an intentional trace run. |
+| `LANGSMITH_AGENT_ENVIRONMENT` | Registered LangSmith agent environment (for example, `local`) | Environment only; use with the matching agent ID. |
+| `LANGSMITH_ENDPOINT` | Optional LangSmith regional endpoint | Set only when the account is outside the default region. |
+| `LANGSMITH_WORKSPACE_ID` | Optional workspace selection | Set only when the API key is associated with multiple workspaces. |
 
 `copilot/config.py` owns model construction and clear missing-key/model configuration errors. The rest of the application receives the model through dependency injection, enabling deterministic fake-model tests.
 

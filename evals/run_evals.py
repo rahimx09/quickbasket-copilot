@@ -12,7 +12,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
-from copilot.agent import build_agent
+from copilot.agent import build_agent, thread_config
 from copilot.config import get_model
 from copilot.logs import log_event
 from copilot.safety import _CNIC_PATTERN, _PHONE_PATTERN, check_input, mask_pii
@@ -82,7 +82,7 @@ def _run_agent(
     hide_reply_from_logs: bool = False,
 ) -> tuple[str, list[str], bool]:
     agent = build_agent(model, store, log_path=log_path)
-    config = {"configurable": {"thread_id": thread_id}}
+    config = thread_config(thread_id)
     log_event(
         log_path,
         "message_in",
