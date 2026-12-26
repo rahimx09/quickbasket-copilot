@@ -25,7 +25,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, UUID4, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from copilot.agent import build_agent
+from copilot.agent import build_agent, thread_config
 from copilot.config import get_model
 from copilot.logs import log_event, summarize_logs
 from copilot.safety import mask_pii
@@ -73,10 +73,6 @@ class StaffLoginRequest(BaseModel):
 
 def _error_payload(code: str, message: str) -> dict[str, dict[str, str]]:
     return {"error": {"code": code, "message": message}}
-
-
-def _thread_config(thread_id: str) -> dict[str, dict[str, str]]:
-    return {"configurable": {"thread_id": thread_id}}
 
 
 def _run_agent_turn(
@@ -455,7 +451,7 @@ def create_app(
             text=request.message,
             chars=len(request.message),
         )
-        config = _thread_config(thread_id)
+        config = thread_config(thread_id)
         pending_actions = _run_agent_turn(
             agent,
             {"messages": [HumanMessage(content=request.message)]},
@@ -538,7 +534,7 @@ def create_app(
                     {"type": "reject", "message": decision.reason}
                 )
 
-        config = _thread_config(thread_id)
+        config = thread_config(thread_id)
         next_pending_actions = _run_agent_turn(
             agent,
             Command(resume={"decisions": resume_decisions}),

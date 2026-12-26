@@ -13,7 +13,7 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
-from copilot.agent import build_agent
+from copilot.agent import build_agent, thread_config
 from copilot.config import get_model
 from copilot.logs import log_event, summarize_logs
 from copilot.safety import mask_pii
@@ -209,7 +209,7 @@ def chat() -> int:
             text=text,
             chars=len(text),
         )
-        config = {"configurable": {"thread_id": thread_id}}
+        config = thread_config(thread_id)
         interrupts = _stream_agent(
             agent,
             {"messages": [HumanMessage(content=text)]},
