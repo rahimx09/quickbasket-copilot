@@ -16,6 +16,7 @@ specs/
   05-backend-api/
   06-frontend/
   07-langsmith-tracing/
+  08-github-actions/
 ```
 
 - `_templates/` has empty files to copy.
