@@ -48,6 +48,26 @@ def _client(
     )
 
 
+def _session_client(
+    tmp_path: Path,
+    model: FakeChatModel | None = None,
+    *,
+    staff_login_password: str | None = "test-staff-login-password",
+    session_cookie_secure: bool = False,
+) -> tuple[TestClient, Store, Any]:
+    store = Store(today="2026-12-21")
+    app = create_app(
+        model=model or FakeChatModel(),
+        store=store,
+        log_path=tmp_path / "copilot.jsonl",
+        staff_token=_STAFF_TOKEN,
+        allowed_origins=[],
+        staff_login_password=staff_login_password,
+        session_cookie_secure=session_cookie_secure,
+    )
+    return TestClient(app), store, app
+
+
 def test_API1_chat_uses_thread_id_and_returns_checked_reply(
     tmp_path: Path,
 ) -> None:
@@ -464,6 +484,197 @@ def test_API6_missing_staff_token_configuration_fails_closed(
         assert "STAFF_API_TOKEN" in str(error)
     else:
         raise AssertionError("Application creation should require a staff token.")
+
+
+def test_UI3_login_creates_opaque_staff_session(
+    tmp_path: Path,
+) -> None:
+    client, _, _ = _session_client(tmp_path)
+
+    response = client.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "test-staff-login-password"},
+    )
+
+    set_cookie = response.headers["set-cookie"]
+    session_id = client.cookies.get("qb_staff_session")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert session_id
+    assert session_id not in response.text
+    assert "test-staff-login-password" not in response.text
+    assert _STAFF_TOKEN not in response.text
+    assert "httponly" in set_cookie.casefold()
+    assert "samesite=strict" in set_cookie.casefold()
+    assert "max-age=1800" in set_cookie.casefold()
+    assert "secure" not in set_cookie.casefold()
+    assert client.get("/tickets").status_code == 200
+
+
+def test_UI3_staff_session_cookie_is_secure_by_default(
+    tmp_path: Path,
+) -> None:
+    client, _, _ = _session_client(
+        tmp_path,
+        session_cookie_secure=True,
+    )
+
+    response = client.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "test-staff-login-password"},
+    )
+
+    assert response.status_code == 200
+    assert "secure" in response.headers["set-cookie"].casefold()
+
+
+def test_UI3_login_rejects_bad_password_and_missing_configuration(
+    tmp_path: Path,
+) -> None:
+    client, _, _ = _session_client(tmp_path)
+    wrong_password = client.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "wrong"},
+    )
+    assert wrong_password.status_code == 401
+    assert wrong_password.json()["error"]["code"] == "unauthorized"
+    assert client.get("/tickets").status_code == 401
+
+    unconfigured, _, _ = _session_client(
+        tmp_path / "unconfigured",
+        staff_login_password="",
+    )
+    missing_password = unconfigured.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "anything"},
+    )
+    assert missing_password.status_code == 503
+    assert missing_password.json()["error"]["code"] == (
+        "staff_login_unavailable"
+    )
+
+
+def test_UI4_expired_and_logged_out_sessions_are_rejected(
+    tmp_path: Path,
+) -> None:
+    client, _, app = _session_client(tmp_path)
+    login = client.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "test-staff-login-password"},
+    )
+    assert login.status_code == 200
+    session_id = client.cookies.get("qb_staff_session")
+    assert session_id
+    restarted_client, _, _ = _session_client(tmp_path / "restarted")
+    restarted_client.cookies.set("qb_staff_session", session_id)
+    assert restarted_client.get("/tickets").status_code == 401
+    app.state.staff_sessions[session_id] = 0
+    assert client.get("/tickets").status_code == 401
+
+    reauthenticated = client.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "test-staff-login-password"},
+    )
+    assert reauthenticated.status_code == 200
+    logout = client.post(
+        "/staff/logout",
+        headers={"Origin": "http://testserver"},
+    )
+    assert logout.status_code == 200
+    assert client.get("/tickets").status_code == 401
+    assert "max-age=0" in logout.headers["set-cookie"].casefold()
+
+
+def test_UI5_cookie_write_rejects_cross_origin(
+    tmp_path: Path,
+) -> None:
+    client, _, _ = _session_client(tmp_path)
+    login = client.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "test-staff-login-password"},
+    )
+    assert login.status_code == 200
+
+    response = client.post(
+        "/approve",
+        headers={"Origin": "https://attacker.example"},
+        json={"thread_id": str(uuid4()), "decisions": []},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "cross_origin_request"
+
+
+def test_UI5_bearer_auth_remains_supported(
+    tmp_path: Path,
+) -> None:
+    client, _, _ = _session_client(tmp_path)
+
+    response = client.get("/tickets", headers=_STAFF_HEADERS)
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_UI6_pending_approval_queue_returns_safe_projection(
+    tmp_path: Path,
+) -> None:
+    model = FakeChatModel(
+        responses=[
+            ToolCallResponse(
+                name="issue_refund",
+                args={
+                    "order_id": "QB-1001",
+                    "sku": "F-102",
+                    "reason": "Damaged; call 0300-1234567.",
+                },
+            ),
+            "The request was reviewed.",
+        ]
+    )
+    client, _, _ = _session_client(tmp_path, model)
+    thread_id = str(uuid4())
+    chat_response = client.post(
+        "/chat",
+        json={"thread_id": thread_id, "message": "Please review this refund."},
+    )
+    login = client.post(
+        "/staff/login",
+        headers={"Origin": "http://testserver"},
+        json={"password": "test-staff-login-password"},
+    )
+
+    unauthorized = TestClient(client.app).get("/approvals")
+    approvals = client.get("/approvals")
+
+    assert chat_response.status_code == login.status_code == 200
+    assert unauthorized.status_code == 401
+    assert approvals.status_code == 200
+    assert approvals.json() == [
+        {
+            "thread_id": thread_id,
+            "pending_approvals": [
+                {
+                    "tool": "issue_refund",
+                    "order_id": "QB-1001",
+                    "sku": "F-102",
+                    "reason": "Damaged; call [PHONE].",
+                    "eligible": False,
+                    "amount": 0,
+                    "message": "Unsupported refund reason.",
+                }
+            ],
+        }
+    ]
+    assert "0300-1234567" not in approvals.text
+    assert "action_requests" not in approvals.text
 
 
 def test_API7_guardrails_apply_to_public_chat_before_model(
