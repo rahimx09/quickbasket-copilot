@@ -49,7 +49,7 @@ test status in the repository's Actions and pull request checks.
 | Python matrix review | GH2-a | `.github/workflows/tests.yml` |
 | Locked install and offline suite | GH3-a, GH4-a | GitHub Actions run; local `uv sync --locked` and `uv run --locked pytest` |
 | Workflow permissions review | GH5-a | `.github/workflows/tests.yml` |
-| Required status check review | GH6-a | Repository branch rules and successful Actions run |
+| Required status check review | GH6-a | Repository branch rules require both matrix checks and successful Actions runs |
 
 ## 7. Risks
 

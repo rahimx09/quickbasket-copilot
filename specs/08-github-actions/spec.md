@@ -30,7 +30,7 @@ to validate the repository.
   calls, or paid services.
 - **GH5:** The workflow receives only the permissions it needs to read source
   code; it does not publish artifacts or modify the repository.
-- **GH6:** The primary branch requires the successful test check before merge
+- **GH6:** The primary branch requires both Python matrix checks before merge
   when repository settings and permissions allow. If this cannot be enabled,
   the limitation is recorded accurately.
 
@@ -46,8 +46,9 @@ to validate the repository.
   the tests run, then they complete using the repository's offline fakes.
 - **GH5-a:** Given the workflow executes, when its token is issued, then it
   has read-only source access and cannot push, publish, or change settings.
-- **GH6-a:** Given repository rules can be administered, when the check is
-  merged, then its required status check blocks merging until it passes;
+- **GH6-a:** Given repository rules can be administered, when the workflow is
+  added to the primary branch, then both Python matrix checks are required
+  before merging;
   otherwise, validation records that the setting remains an owner action.
 
 ## 5. Edge cases
