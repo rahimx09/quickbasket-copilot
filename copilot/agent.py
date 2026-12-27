@@ -29,7 +29,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.runtime import Runtime
 
-from copilot.logs import log_event
+from copilot.logs import EventSink, LocalEventSink
 from copilot.safety import (
     _CARD_PATTERN,
     _CNIC_PATTERN,
@@ -158,9 +158,9 @@ def _middleware_thread_id(runtime: Runtime[Any]) -> str | None:
 class _BlockTrackingMiddleware(AgentMiddleware[GuardrailState]):
     state_schema = GuardrailState
 
-    def __init__(self, store: Store, log_path: str | Path) -> None:
+    def __init__(self, store: Store, event_sink: EventSink) -> None:
         self._store = store
-        self._log_path = log_path
+        self._event_sink = event_sink
 
     def _record_block(
         self,
@@ -183,8 +183,7 @@ class _BlockTrackingMiddleware(AgentMiddleware[GuardrailState]):
                 raise RuntimeError(
                     "Ticket creation succeeded without returning a ticket ID."
                 )
-            log_event(
-                self._log_path,
+            self._event_sink.write(
                 "chat_flagged",
                 level="WARNING",
                 thread_id=thread_id,
@@ -192,8 +191,7 @@ class _BlockTrackingMiddleware(AgentMiddleware[GuardrailState]):
             )
             updates["chat_flagged"] = True
         else:
-            log_event(
-                self._log_path,
+            self._event_sink.write(
                 "error",
                 level="ERROR",
                 thread_id=thread_id,
@@ -224,13 +222,24 @@ class InputGuardrailMiddleware(_BlockTrackingMiddleware):
             return None
 
         text = _message_text(latest_human.content)
-        reason = check_input(text)
+        if latest_human.additional_kwargs.get(
+            "quickbasket_input_checked"
+        ) is True:
+            reason_value = latest_human.additional_kwargs.get(
+                "quickbasket_guardrail_reason"
+            )
+            reason = (
+                reason_value
+                if reason_value in {"empty", "too_long", "jailbreak"}
+                else None
+            )
+        else:
+            reason = check_input(text)
         if reason is None:
             return None
 
         thread_id = _middleware_thread_id(runtime)
-        log_event(
-            self._log_path,
+        self._event_sink.write(
             "guardrail_blocked",
             level="WARNING",
             thread_id=thread_id,
@@ -264,8 +273,7 @@ class LeakGuardrailMiddleware(_BlockTrackingMiddleware):
             return None
 
         thread_id = _middleware_thread_id(runtime)
-        log_event(
-            self._log_path,
+        self._event_sink.write(
             "prompt_leak_blocked",
             level="WARNING",
             thread_id=thread_id,
@@ -362,7 +370,7 @@ def _run_store_operation(
     args: dict[str, object],
     operation: Callable[[], object],
     runtime: ToolRuntime,
-    log_path: str | Path,
+    event_sink: EventSink,
 ) -> str:
     started_at = perf_counter()
     thread_id = _runtime_thread_id(runtime)
@@ -371,8 +379,7 @@ def _run_store_operation(
         response = _tool_result_text(result)
     except Exception as error:
         elapsed_ms = max(0, int((perf_counter() - started_at) * 1000))
-        log_event(
-            log_path,
+        event_sink.write(
             "tool_call",
             thread_id=thread_id,
             tool=tool_name,
@@ -380,8 +387,7 @@ def _run_store_operation(
             ok=False,
             ms=elapsed_ms,
         )
-        log_event(
-            log_path,
+        event_sink.write(
             "error",
             level="ERROR",
             thread_id=thread_id,
@@ -394,8 +400,7 @@ def _run_store_operation(
         isinstance(result, dict) and result.get("ok") is False
     )
     elapsed_ms = max(0, int((perf_counter() - started_at) * 1000))
-    log_event(
-        log_path,
+    event_sink.write(
         "tool_call",
         thread_id=thread_id,
         tool=tool_name,
@@ -406,7 +411,7 @@ def _run_store_operation(
     return response
 
 
-def _build_tools(store: Store, log_path: str | Path) -> list[BaseTool]:
+def _build_tools(store: Store, event_sink: EventSink) -> list[BaseTool]:
     @tool
     def get_order(order_id: str, runtime: ToolRuntime) -> str:
         """Look up a QuickBasket order when answering order-status questions.
@@ -419,7 +424,7 @@ def _build_tools(store: Store, log_path: str | Path) -> list[BaseTool]:
             {"order_id": order_id},
             lambda: store.get_order(order_id),
             runtime,
-            log_path,
+            event_sink,
         )
 
     @tool
@@ -434,7 +439,7 @@ def _build_tools(store: Store, log_path: str | Path) -> list[BaseTool]:
             {"query": query},
             lambda: store.find_products(query),
             runtime,
-            log_path,
+            event_sink,
         )
 
     @tool
@@ -456,7 +461,7 @@ def _build_tools(store: Store, log_path: str | Path) -> list[BaseTool]:
             {"order_id": order_id, "sku": sku, "reason": reason},
             lambda: store.check_refund(order_id, sku, reason),
             runtime,
-            log_path,
+            event_sink,
         )
 
     @tool
@@ -478,7 +483,7 @@ def _build_tools(store: Store, log_path: str | Path) -> list[BaseTool]:
             {"order_id": order_id, "sku": sku, "reason": reason},
             lambda: store.issue_refund(order_id, sku, reason),
             runtime,
-            log_path,
+            event_sink,
         )
 
     @tool
@@ -508,7 +513,7 @@ def _build_tools(store: Store, log_path: str | Path) -> list[BaseTool]:
             },
             lambda: store.create_ticket(summary, category, priority, order_id),
             runtime,
-            log_path,
+            event_sink,
         )
 
     return [get_order, find_products, check_refund, issue_refund, create_ticket]
@@ -553,15 +558,21 @@ def build_agent(
     log_path: str | Path = "logs/copilot.jsonl",
 ) -> Any:
     """Build the support agent with injected model/store and an isolated saver."""
+    configured_event_sink = getattr(store, "event_sink", None)
+    active_event_sink = (
+        configured_event_sink
+        if isinstance(configured_event_sink, EventSink)
+        else LocalEventSink(log_path)
+    )
     agent_checkpointer = (
         InMemorySaver() if checkpointer is None else checkpointer
     )
     return create_agent(
         model=model,
-        tools=_build_tools(store, log_path),
+        tools=_build_tools(store, active_event_sink),
         system_prompt=_system_prompt(),
         middleware=[
-            InputGuardrailMiddleware(store, log_path),
+            InputGuardrailMiddleware(store, active_event_sink),
             PIIMiddleware(
                 "quickbasket",
                 strategy="redact",
@@ -590,7 +601,7 @@ def build_agent(
                 run_limit=8,
                 exit_behavior="end",
             ),
-            LeakGuardrailMiddleware(store, log_path),
+            LeakGuardrailMiddleware(store, active_event_sink),
         ],
         checkpointer=agent_checkpointer,
     )

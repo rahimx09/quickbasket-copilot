@@ -158,6 +158,28 @@ def test_L5_tool_event_has_masked_args_result_and_duration(
     assert event["ms"] == 12
 
 
+def test_L4_configured_credentials_are_redacted_from_text(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    staff_token = "synthetic-staff-token"
+    database_url = "postgresql://demo:synthetic-password@db.example/app"
+    monkeypatch.setenv("STAFF_API_TOKEN", staff_token)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+
+    event = log_event(
+        tmp_path / "configured-secrets.jsonl",
+        "message_in",
+        text=f"Credentials: {staff_token}; database: {database_url}",
+    )
+
+    assert staff_token not in json.dumps(event)
+    assert database_url not in json.dumps(event)
+    assert event["text"] == (
+        "Credentials: [REDACTED]; database: [REDACTED]"
+    )
+
+
 def test_L7_summary_counts_fixture_events_and_has_exact_keys(
     tmp_path: Path,
 ) -> None:

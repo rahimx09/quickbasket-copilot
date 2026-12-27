@@ -1,7 +1,7 @@
 # Spec: Neon Persistence and Vercel Deployment
 
 - Feature: 09 Neon persistence and Vercel deployment
-- Status: Approved for implementation; implementation not started
+- Status: Implementation underway; offline checks passed; live provider verification pending
 
 > A spec says WHAT and WHY. See `plan.md` for implementation choices.
 

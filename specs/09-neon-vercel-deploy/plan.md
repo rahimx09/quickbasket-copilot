@@ -129,26 +129,25 @@ service, or custom-metrics product is added.
 | Test name | Checks criterion | Test file |
 |---|---|---|
 | `test_DEP2_seed_is_idempotent_and_preserves_catalog` | DEP-2a | `tests/test_persistence.py` |
-| `test_DEP2_postgres_store_preserves_safe_order_and_product_shapes` | DEP-2b, DEP-5a | `tests/test_persistence.py` |
-| `test_DEP3_checkpoint_and_pending_approval_survive_app_recreation` | DEP-3a, DEP-3b | `tests/test_api.py` |
-| `test_DEP3_staff_session_is_shared_and_revocable` | DEP-3c | `tests/test_api.py` |
-| `test_DEP3_database_events_are_durable_and_redacted` | DEP-3d, DEP-7a, DEP-8a | `tests/test_persistence.py` |
-| `test_DEP4_no_database_keeps_injected_offline_mode` | DEP-4a | `tests/test_api.py` |
-| `test_DEP4_configured_database_failure_is_explicit` | DEP-4b, DEP-14a | `tests/test_persistence.py` |
-| `test_DEP6_concurrent_refund_has_one_atomic_success` | DEP-6a | `tests/test_persistence.py` |
-| `test_DEP7_checkpoint_input_is_masked_before_persistence` | DEP-7a | `tests/test_api.py` |
-| `test_DEP8_database_summary_matches_jsonl_contract` | DEP-8a | `tests/test_persistence.py` |
+| `test_DEP2_postgres_store_preserves_safe_order_projection`, `test_DEP2_postgres_store_preserves_product_projection` | DEP-2b, DEP-5a | `tests/test_persistence.py` |
+| Live synthetic checkpoint and approval-restart smoke | DEP-3a, DEP-3b | Manual, after Neon setup |
+| `test_DEP3_postgres_state_persists_approvals_and_hashes_sessions`, `test_DEP3_expired_postgres_staff_session_is_rejected` | DEP-3c | `tests/test_persistence.py` |
+| `test_DEP8_postgres_event_sink_persists_redacted_summary` | DEP-3d, DEP-7a, DEP-8a | `tests/test_persistence.py` |
+| Existing offline API suite | DEP-4a | `tests/test_api.py` |
+| `test_DEP4_vercel_mode_requires_database_url`, `test_DEP14_storage_errors_fail_explicitly_without_leaking_details` | DEP-4b, DEP-14a | `tests/test_api.py` |
+| `test_DEP6_postgres_refund_is_rechecked_and_uses_stable_id` | DEP-6a (offline rule/sequence coverage) | `tests/test_persistence.py` |
+| `test_DEP7_durable_chat_input_is_masked_without_changing_guardrail_reason`, `test_L4_configured_credentials_are_redacted_from_text` | DEP-7a | `tests/test_api.py`, `tests/test_logs.py` |
 | `test_DEP9_migration_tracking_is_idempotent` | DEP-9a | `tests/test_persistence.py` |
-| `test_DEP10_runtime_and_migration_urls_are_separated` | DEP-10a | `tests/test_persistence.py` |
-| `test_DEP11_vercel_entrypoint_is_import_safe` | DEP-11a | `tests/test_vercel_entrypoint.py` |
+| `test_DEP10_migration_url_requires_explicit_unpooled_setting` | DEP-10a | `tests/test_persistence.py` |
+| `test_DEP11_vercel_entrypoint_import_is_lazy`, `test_DEP11_vercel_config_includes_runtime_assets` | DEP-11a | `tests/test_vercel_entrypoint.py` |
 | `test_DEP12_demo_documentation_warns_against_real_data` | DEP-12a | `tests/test_vercel_entrypoint.py` |
 | Existing suite | DEP-4a, DEP-5a | `uv run pytest` |
 | Live Neon smoke | DEP-1a through DEP-10a | Manual, using only synthetic rows and the new project |
 | Vercel preview/production smoke | DEP-11a through DEP-15a | Manual after secret-transfer approval and merge gate |
 
 Automated tests remain offline and use fake models plus controlled database
-adapters. Live Neon and Vercel checks are separate release evidence; they do
-not become a dependency of `uv run pytest`.
+adapters. Live Neon concurrency, checkpoint/restart, and Vercel checks are separate
+release evidence; they do not become a dependency of `uv run pytest`.
 
 ## 6. Risks
 
