@@ -152,3 +152,19 @@ Only after Features 1 to 3 are merged. The rule numbers R19 to R23 are kept so t
 
 ## Data
 All names, phone numbers and orders are made up. Never put real customer data in this project: the free AI model's provider may read what you send.
+
+## Approved cloud deployment extension
+
+The project owner approved a deployment extension that supersedes the
+original “Saving tickets and refunds after the program closes” exclusion only
+for the configured cloud-backed application. A new Neon Postgres project
+stores orders, products, refunds, tickets, chat checkpoints, pending
+approvals, staff sessions, and redacted audit events. The default in-memory
+store and its isolated local/test behavior remain available.
+
+The public Vercel Hobby deployment is for educational, non-commercial
+demonstration only and must use synthetic data. Vercel Hobby terms may allow
+submitted content to be used for model training or shared with third parties.
+Never enter real customer or other personal information. No paid plan,
+payment integration, or external customer system is authorized by this
+extension. See `specs/09-neon-vercel-deploy/spec.md` for the detailed contract.
