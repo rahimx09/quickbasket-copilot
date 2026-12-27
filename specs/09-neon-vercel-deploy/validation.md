@@ -1,8 +1,8 @@
 # Neon Persistence and Vercel Deployment Validation
 
-**Branch:** `feature/09-neon-vercel-deploy`
+**Branch:** `fix/09-approval-recovery` (correction to merged PR #10)
 
-**Status:** Offline implementation checks passed; Neon and Vercel verification pending
+**Status:** Recovery correction in progress; existing offline baseline passed; Neon and Vercel verification pending
 
 ## Acceptance evidence
 
@@ -11,6 +11,7 @@
 | Free Neon project in Singapore; no plan changes | Neon project plan/region metadata; no billing-plan operation | Not run |
 | Catalog seed and persistent transaction records | Offline seed/store tests; synthetic Neon query results | Offline unit tests passed; Neon smoke not run |
 | Checkpoints, pending approvals, staff sessions, events survive app recreation | Durable-state adapter tests and live synthetic restart smoke | Approval/session/event adapters tested offline; Postgres checkpoint/restart smoke not run |
+| Approval projection recovers after a crash between interrupt checkpoint and projection write | Offline fault-injection test plus live synthetic restart smoke | Correction in progress; recovery test not run yet; live smoke not run |
 | Existing safety, store, logging, API, and UI contracts remain compatible | Complete offline suite | Passed: 275 tests |
 | Refund rule recheck, atomic write, unique item-line refund, stable IDs | Focused transaction tests and manual synthetic Neon concurrency smoke | Offline eligibility/sequence tests passed; database concurrency not run |
 | Vercel app discovery and configuration | Entrypoint test and Vercel preview build/deployment metadata | Entrypoint/config tests passed; preview not run |
@@ -52,6 +53,8 @@ uploaded without separate, specific approval.
 - Live Neon checkpoint recovery, transaction/concurrency behavior, and Vercel
   preview/production behavior remain unverified. In particular, a process
   crash after a graph interrupt is checkpointed but before its pending-approval
-  projection is saved remains a recovery edge case.
+  projection is saved is the current correction target; do not treat it as
+  resolved until the new offline fault-injection test passes. Live Neon restart
+  and concurrency checks remain outstanding.
 - No result is marked passed until there is command output or equivalent
   provider evidence.
