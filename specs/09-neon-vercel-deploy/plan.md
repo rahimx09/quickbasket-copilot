@@ -82,6 +82,9 @@ service, or custom-metrics product is added.
   writes cannot duplicate IDs.
 - Record migration IDs/checksums. Apply migration DDL separately from
   application startup and never drop production rows in an upgrade.
+- Open the explicit migration connection with autocommit enabled so
+  `PostgresSaver.setup()` can create its concurrent indexes. Keep each
+  application migration inside its existing explicit transaction block.
 - Seed source JSON using stable primary keys and insert-if-absent behavior;
   do not run the seed on every request or function cold start.
 
@@ -155,6 +158,7 @@ service, or custom-metrics product is added.
 | `test_DEP6_postgres_refund_is_rechecked_and_uses_stable_id` | DEP-6a (offline rule/sequence coverage) | `tests/test_persistence.py` |
 | `test_DEP7_durable_chat_input_is_masked_without_changing_guardrail_reason`, `test_L4_configured_credentials_are_redacted_from_text` | DEP-7a | `tests/test_api.py`, `tests/test_logs.py` |
 | `test_DEP9_migration_tracking_is_idempotent` | DEP-9a | `tests/test_persistence.py` |
+| `test_DEP9_migration_uses_autocommit_for_checkpoint_setup` | DEP-9b | `tests/test_persistence.py` |
 | `test_DEP10_migration_url_requires_explicit_unpooled_setting` | DEP-10a | `tests/test_persistence.py` |
 | `test_DEP11_vercel_entrypoint_import_is_lazy`, `test_DEP11_vercel_config_includes_runtime_assets` | DEP-11a | `tests/test_vercel_entrypoint.py` |
 | `test_DEP12_demo_documentation_warns_against_real_data` | DEP-12a | `tests/test_vercel_entrypoint.py` |

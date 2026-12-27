@@ -1,7 +1,7 @@
 # Spec: Neon Persistence and Vercel Deployment
 
 - Feature: 09 Neon persistence and Vercel deployment
-- Status: Merged to `main`; approval-recovery correction in progress; live provider verification pending
+- Status: Merged to `main`; live verification in progress
 
 > A spec says WHAT and WHY. See `plan.md` for implementation choices.
 
@@ -67,6 +67,9 @@ project, not a commercial customer-support service. Use made-up data only.
 - **DEP-9:** Schema changes are versioned and run explicitly before deploy.
   Applying a migration twice is safe. The Vercel build/import path does not
   create or mutate database schema, seed data, or run a real model call.
+- **DEP-9b:** The explicit migration command applies application migrations
+  transactionally and initializes LangGraph's Postgres checkpointer in
+  autocommit mode so its concurrent index setup is valid.
 - **DEP-10:** `DATABASE_URL` is the pooled runtime connection. The direct
   connection is used only by local migration/seed operations and is not
   required at runtime. Secret values remain out of Git and chat.
@@ -143,6 +146,10 @@ project, not a commercial customer-support service. Use made-up data only.
 - **DEP-9a:** Given the migration command is run more than once, when the
   schema is inspected, then each migration is applied once and no user data
   is dropped or replaced.
+- **DEP-9b:** Given the explicit migration command initializes the LangGraph
+  Postgres checkpointer, when `PostgresSaver.setup()` creates its indexes,
+  then it runs outside a transaction block while application SQL migrations
+  retain their explicit transaction boundaries.
 - **DEP-10a:** Given runtime configuration, when database connections are
   opened, then pooled `DATABASE_URL` is used by the app and direct connection
   credentials are used only by the explicit migration/seed operation.
@@ -205,6 +212,7 @@ project, not a commercial customer-support service. Use made-up data only.
 ## 8. Change log
 
 - v1: Initial approved Neon persistence and Vercel demo-deployment scope.
+- v2: Require autocommit for LangGraph Postgres checkpointer initialization.
 
 ## 9. Official references
 
