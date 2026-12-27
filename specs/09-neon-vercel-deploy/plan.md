@@ -20,8 +20,9 @@ approval projections, hashed staff sessions, and sanitized event records in
 Postgres as well. Before each graph turn, persist a per-thread recovery marker.
 If an interrupted checkpoint exists but its approval projection is missing,
 reconcile the empty marker for that thread from the checkpoint's interrupt
-state before chat, queue display, or a staff decision. Clear markers when a
-thread has no pending interrupt. Serialize same-thread chat/approval
+state before chat, queue display, or a staff decision. Do not clear a marker
+while its thread lock is active; clear it after the lock ends if the
+checkpoint has no pending interrupt. Serialize same-thread chat/approval
 operations with database-backed coordination, and enforce refund uniqueness
 transactionally.
 
@@ -100,8 +101,10 @@ service, or custom-metrics product is added.
   approval actions are absent or only the empty recovery marker exists,
   inspect that thread's checkpoint tasks for the pending interrupt; restore
   its action requests before allowing chat or a staff decision. Clear the
-  marker when the checkpoint has no pending interrupt. Do not scan unrelated
-  conversation checkpoints to build the staff queue.
+  marker when the checkpoint has no pending interrupt and the thread lock is
+  inactive. Preserve active markers during an in-flight turn so a concurrent
+  queue read cannot erase them. Do not scan unrelated conversation
+  checkpoints to build the staff queue.
 - Store only the hash of the opaque staff cookie; use expiry and revocation
   checks in Postgres so requests routed to different instances share
   authorization state.
@@ -145,7 +148,8 @@ service, or custom-metrics product is added.
 | `test_DEP3_postgres_state_persists_approvals_and_hashes_sessions`, `test_DEP3_expired_postgres_staff_session_is_rejected` | DEP-3c | `tests/test_persistence.py` |
 | `test_DEP8_postgres_event_sink_persists_redacted_summary` | DEP-3d, DEP-7a, DEP-8a | `tests/test_persistence.py` |
 | `test_DEP3_checkpointed_interrupt_recovers_missing_approval_projection`, `test_DEP3_empty_recovery_marker_is_cleared_without_interrupt` | DEP-3e | `tests/test_api.py` |
-| `test_DEP3_postgres_recovery_marker_is_idempotent` | DEP-3e | `tests/test_persistence.py` |
+| `test_DEP3_active_empty_marker_is_retained_until_thread_finishes` | DEP-3e | `tests/test_api.py` |
+| `test_DEP3_postgres_recovery_marker_is_idempotent`, `test_DEP3_postgres_recovery_marker_survives_active_thread_lease` | DEP-3e | `tests/test_persistence.py` |
 | Existing offline API suite | DEP-4a | `tests/test_api.py` |
 | `test_DEP4_vercel_mode_requires_database_url`, `test_DEP14_storage_errors_fail_explicitly_without_leaking_details` | DEP-4b, DEP-14a | `tests/test_api.py` |
 | `test_DEP6_postgres_refund_is_rechecked_and_uses_stable_id` | DEP-6a (offline rule/sequence coverage) | `tests/test_persistence.py` |

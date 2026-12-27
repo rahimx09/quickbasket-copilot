@@ -183,6 +183,7 @@ class _StateConnection(_Connection):
     def __init__(self) -> None:
         super().__init__()
         self.pending: dict[str, list[dict[str, Any]]] = {}
+        self.active_thread_locks: set[str] = set()
         self.sessions: dict[bytes, datetime] = {}
         self.events: list[dict[str, Any]] = []
 
@@ -206,6 +207,9 @@ class _StateConnection(_Connection):
             return _StoreResult([(actions,)] if actions is not None else [])
         elif "delete from pending_approvals" in normalized_query:
             self.pending.pop(str(values[0]), None)
+        elif "select 1 from thread_locks" in normalized_query:
+            if str(values[0]) in self.active_thread_locks:
+                return _StoreResult([(1,)])
         elif "insert into staff_sessions" in normalized_query:
             self.sessions[values[0]] = values[1]
         elif "select 1 from staff_sessions" in normalized_query:
@@ -465,6 +469,47 @@ def test_DEP3_in_memory_runtime_state_is_thread_isolated() -> None:
     assert state.get_pending_actions("thread-two") is None
     state.clear_pending_actions("thread-one")
     assert state.list_pending_actions() == []
+
+
+def test_DEP3_in_memory_recovery_marker_survives_active_thread_lock() -> None:
+    state = InMemoryRuntimeState()
+    state.mark_thread_active("thread-one")
+
+    with state.lock_thread("thread-one"):
+        assert state.thread_is_active("thread-one")
+        assert state.list_pending_actions() == [("thread-one", [])]
+
+    assert not state.thread_is_active("thread-one")
+    assert state.list_pending_actions() == [("thread-one", [])]
+
+
+def test_DEP3_postgres_recovery_marker_is_idempotent() -> None:
+    connection = _StateConnection()
+    state = PostgresRuntimeState(_StatePool(connection))
+    thread_id = "8d996620-f3c0-4b93-b017-207d7d0ac071"
+
+    state.mark_thread_active(thread_id)
+    state.mark_thread_active(thread_id)
+
+    assert state.get_pending_actions(thread_id) == []
+    assert state.list_pending_actions() == [(thread_id, [])]
+    state.clear_pending_actions(thread_id)
+    assert state.list_pending_actions() == []
+
+
+def test_DEP3_postgres_recovery_marker_survives_active_thread_lease() -> None:
+    connection = _StateConnection()
+    state = PostgresRuntimeState(_StatePool(connection))
+    thread_id = "8d996620-f3c0-4b93-b017-207d7d0ac071"
+    state.mark_thread_active(thread_id)
+    connection.active_thread_locks.add(thread_id)
+
+    assert state.thread_is_active(thread_id)
+    assert state.list_pending_actions() == [(thread_id, [])]
+
+    connection.active_thread_locks.remove(thread_id)
+    assert not state.thread_is_active(thread_id)
+    assert state.list_pending_actions() == [(thread_id, [])]
 
 
 def test_DEP3_postgres_state_persists_approvals_and_hashes_sessions() -> None:

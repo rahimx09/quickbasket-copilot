@@ -11,10 +11,13 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
 from psycopg import OperationalError
 import pytest
 
 from copilot.api import _chat_input_message, create_app
+from copilot.persistence import InMemoryRuntimeState, RuntimeState
 from copilot.store import Store
 from tests.fakes import FakeChatModel, ToolCallResponse
 
@@ -55,6 +58,9 @@ def _session_client(
     *,
     staff_login_password: str | None = "test-staff-login-password",
     session_cookie_secure: bool = False,
+    runtime_state: RuntimeState | None = None,
+    checkpointer: BaseCheckpointSaver | None = None,
+    raise_server_exceptions: bool = True,
 ) -> tuple[TestClient, Store, Any]:
     store = Store(today="2026-12-21")
     app = create_app(
@@ -65,8 +71,14 @@ def _session_client(
         allowed_origins=[],
         staff_login_password=staff_login_password,
         session_cookie_secure=session_cookie_secure,
+        runtime_state=runtime_state,
+        checkpointer=checkpointer,
     )
-    return TestClient(app), store, app
+    return (
+        TestClient(app, raise_server_exceptions=raise_server_exceptions),
+        store,
+        app,
+    )
 
 
 def test_DEP7_durable_chat_input_is_masked_without_changing_guardrail_reason() -> None:
@@ -742,6 +754,170 @@ def test_UI6_pending_approval_queue_returns_safe_projection(
     ]
     assert "0300-1234567" not in approvals.text
     assert "action_requests" not in approvals.text
+
+
+@pytest.mark.parametrize("recovery_route", ["approvals", "chat", "approve"])
+def test_DEP3_checkpointed_interrupt_recovers_missing_approval_projection(
+    tmp_path: Path,
+    recovery_route: str,
+) -> None:
+    class FailingProjectionState(InMemoryRuntimeState):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_next_projection = True
+
+        def set_pending_actions(
+            self,
+            thread_id: str,
+            actions: list[dict[str, Any]],
+        ) -> None:
+            if self.fail_next_projection:
+                self.fail_next_projection = False
+                raise RuntimeError("Simulated process stop before projection write.")
+            super().set_pending_actions(thread_id, actions)
+
+    model = FakeChatModel(
+        responses=[
+            ToolCallResponse(
+                name="issue_refund",
+                args={
+                    "order_id": "QB-1001",
+                    "sku": "F-102",
+                    "reason": "damaged",
+                },
+            ),
+            "The refund has been recorded.",
+        ]
+    )
+    runtime_state = FailingProjectionState()
+    client, store, _ = _session_client(
+        tmp_path,
+        model,
+        runtime_state=runtime_state,
+        checkpointer=InMemorySaver(),
+        raise_server_exceptions=False,
+    )
+    thread_id = str(uuid4())
+
+    failed_chat = client.post(
+        "/chat",
+        json={"thread_id": thread_id, "message": "Please refund this item."},
+    )
+    assert failed_chat.status_code == 500
+    assert store.list_refunds() == []
+    model_calls_before_recovery = len(model.messages_received)
+
+    if recovery_route == "approve":
+        decision = client.post(
+            "/approve",
+            headers=_STAFF_HEADERS,
+            json={
+                "thread_id": thread_id,
+                "decisions": [{"decision": "approve", "reason": "Verified."}],
+            },
+        )
+    else:
+        if recovery_route == "chat":
+            blocked_chat = client.post(
+                "/chat",
+                json={
+                    "thread_id": thread_id,
+                    "message": "Continue this chat.",
+                },
+            )
+            assert blocked_chat.status_code == 409
+            assert blocked_chat.json()["error"]["code"] == "approval_pending"
+            assert len(model.messages_received) == model_calls_before_recovery
+
+        approvals = client.get("/approvals", headers=_STAFF_HEADERS)
+        assert approvals.status_code == 200
+        assert approvals.json() == [
+            {
+                "thread_id": thread_id,
+                "pending_approvals": [
+                    {
+                        "tool": "issue_refund",
+                        "order_id": "QB-1001",
+                        "sku": "F-102",
+                        "reason": "damaged",
+                        "eligible": True,
+                        "amount": 520,
+                        "message": "Refund eligible.",
+                    }
+                ],
+            }
+        ]
+
+        if recovery_route == "approvals":
+            blocked_chat = client.post(
+                "/chat",
+                json={
+                    "thread_id": thread_id,
+                    "message": "Continue this chat.",
+                },
+            )
+            assert blocked_chat.status_code == 409
+            assert blocked_chat.json()["error"]["code"] == "approval_pending"
+            assert len(model.messages_received) == model_calls_before_recovery
+
+        decision = client.post(
+            "/approve",
+            headers=_STAFF_HEADERS,
+            json={
+                "thread_id": thread_id,
+                "decisions": [{"decision": "approve", "reason": "Verified."}],
+            },
+        )
+
+    assert decision.status_code == 200
+    assert decision.json()["reply"] == "The refund has been recorded."
+    assert store.list_refunds()[0]["amount"] == 520
+    assert runtime_state.get_pending_actions(thread_id) is None
+    assert len(model.messages_received) > model_calls_before_recovery
+
+
+def test_DEP3_empty_recovery_marker_is_cleared_without_interrupt(
+    tmp_path: Path,
+) -> None:
+    runtime_state = InMemoryRuntimeState()
+    thread_id = str(uuid4())
+    runtime_state.set_pending_actions(thread_id, [])
+    client, _, _ = _session_client(
+        tmp_path,
+        runtime_state=runtime_state,
+        checkpointer=InMemorySaver(),
+    )
+
+    approvals = client.get("/approvals", headers=_STAFF_HEADERS)
+
+    assert approvals.status_code == 200
+    assert approvals.json() == []
+    assert runtime_state.get_pending_actions(thread_id) is None
+
+
+def test_DEP3_active_empty_marker_is_retained_until_thread_finishes(
+    tmp_path: Path,
+) -> None:
+    runtime_state = InMemoryRuntimeState()
+    thread_id = str(uuid4())
+    runtime_state.mark_thread_active(thread_id)
+    client, _, _ = _session_client(
+        tmp_path,
+        runtime_state=runtime_state,
+        checkpointer=InMemorySaver(),
+    )
+
+    with runtime_state.lock_thread(thread_id):
+        during_chat = client.get("/approvals", headers=_STAFF_HEADERS)
+        assert during_chat.status_code == 200
+        assert during_chat.json() == []
+        assert runtime_state.get_pending_actions(thread_id) == []
+
+    after_chat = client.get("/approvals", headers=_STAFF_HEADERS)
+
+    assert after_chat.status_code == 200
+    assert after_chat.json() == []
+    assert runtime_state.get_pending_actions(thread_id) is None
 
 
 def test_API7_guardrails_apply_to_public_chat_before_model(

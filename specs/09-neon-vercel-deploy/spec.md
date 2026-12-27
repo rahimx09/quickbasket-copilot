@@ -116,10 +116,11 @@ project, not a commercial customer-support service. Use made-up data only.
   per-thread recovery marker before invoking the graph and the process stops
   after an approval interrupt is checkpointed but before its projection is
   saved, then the approval queue, approval decision route, and same-thread
-  chat route reconstruct the pending actions from that checkpoint, persist
-  the safe projection, and do not resume or execute the action without a
-  staff decision. If the checkpoint has no pending interrupt, the marker is
-  cleared and no approval is shown.
+  chat route reconstruct the pending actions from that checkpoint after the
+  thread lock is released or expires, persist the safe projection, and do not
+  resume or execute the action without a staff decision. If the checkpoint has
+  no pending interrupt, preserve the marker while its lock is active; clear it
+  after the lock ends and show no approval.
 - **DEP-4a:** Given tests run without `DATABASE_URL`, when the existing
   in-memory API/store tests execute, then they remain isolated, offline, and
   pass without model credentials or a database.

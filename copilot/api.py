@@ -87,6 +87,35 @@ def _error_payload(code: str, message: str) -> dict[str, dict[str, str]]:
     return {"error": {"code": code, "message": message}}
 
 
+def _actions_from_interrupts(interrupts: Sequence[Any]) -> list[dict[str, Any]]:
+    pending_actions: list[dict[str, Any]] = []
+    for interrupt in interrupts:
+        value = getattr(interrupt, "value", None)
+        if not isinstance(value, dict):
+            raise RuntimeError("The agent returned an invalid approval request.")
+        actions = value.get("action_requests", [])
+        if not isinstance(actions, list):
+            raise RuntimeError("The agent returned invalid approval actions.")
+        for action in actions:
+            if not isinstance(action, dict):
+                raise RuntimeError("The agent returned an invalid approval action.")
+            pending_actions.append(action)
+    return pending_actions
+
+
+def _actions_from_checkpoint(snapshot: Any) -> list[dict[str, Any]]:
+    tasks = getattr(snapshot, "tasks", ())
+    if not isinstance(tasks, (list, tuple)):
+        return []
+
+    pending_actions: list[dict[str, Any]] = []
+    for task in tasks:
+        interrupts = getattr(task, "interrupts", ())
+        if isinstance(interrupts, (list, tuple)):
+            pending_actions.extend(_actions_from_interrupts(interrupts))
+    return pending_actions
+
+
 def _run_agent_turn(
     agent: Any,
     graph_input: Any,
@@ -107,17 +136,7 @@ def _run_agent_turn(
         interrupts = updates.get("__interrupt__")
         if not isinstance(interrupts, (list, tuple)):
             continue
-        for interrupt in interrupts:
-            value = getattr(interrupt, "value", None)
-            if not isinstance(value, dict):
-                raise RuntimeError("The agent returned an invalid approval request.")
-            actions = value.get("action_requests", [])
-            if not isinstance(actions, list):
-                raise RuntimeError("The agent returned invalid approval actions.")
-            for action in actions:
-                if not isinstance(action, dict):
-                    raise RuntimeError("The agent returned an invalid approval action.")
-                pending_actions.append(action)
+        pending_actions.extend(_actions_from_interrupts(interrupts))
     return pending_actions
 
 
@@ -494,6 +513,30 @@ def create_app(
             ),
         )
 
+    def recover_pending_actions(
+        thread_id: str,
+    ) -> list[dict[str, Any]] | None:
+        pending_actions = active_runtime_state.get_pending_actions(thread_id)
+        if pending_actions is None:
+            return None
+        if pending_actions:
+            return pending_actions
+
+        snapshot = agent.get_state(thread_config(thread_id))
+        recovered_actions = _actions_from_checkpoint(snapshot)
+        if recovered_actions:
+            active_runtime_state.set_pending_actions(
+                thread_id,
+                recovered_actions,
+            )
+            return recovered_actions
+
+        if active_runtime_state.thread_is_active(thread_id):
+            return None
+
+        active_runtime_state.clear_pending_actions(thread_id)
+        return None
+
     @app.post("/staff/login")
     def staff_login(
         login: StaffLoginRequest,
@@ -550,7 +593,7 @@ def create_app(
         return response
 
     def handle_chat(request: ChatRequest, thread_id: str) -> dict[str, Any]:
-        if active_runtime_state.get_pending_actions(thread_id) is not None:
+        if recover_pending_actions(thread_id) is not None:
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -565,6 +608,7 @@ def create_app(
             text=request.message,
             chars=len(request.message),
         )
+        active_runtime_state.mark_thread_active(thread_id)
         config = thread_config(thread_id)
         pending_actions = _run_agent_turn(
             agent,
@@ -582,6 +626,7 @@ def create_app(
                 ],
             }
 
+        active_runtime_state.clear_pending_actions(thread_id)
         reply = _final_reply(agent, config)
         active_event_sink.write(
             "message_out",
@@ -613,7 +658,7 @@ def create_app(
         request: ApprovalRequest,
         thread_id: str,
     ) -> dict[str, Any]:
-        pending_actions = active_runtime_state.get_pending_actions(thread_id)
+        pending_actions = recover_pending_actions(thread_id)
         if pending_actions is None:
             raise HTTPException(
                 status_code=409,
@@ -716,6 +761,11 @@ def create_app(
     @app.get("/approvals", dependencies=[Depends(require_staff_auth)])
     def list_approvals() -> list[dict[str, Any]]:
         pending_snapshot = active_runtime_state.list_pending_actions()
+        recovered_snapshot: list[tuple[str, list[dict[str, Any]]]] = []
+        for thread_id, _ in pending_snapshot:
+            actions = recover_pending_actions(thread_id)
+            if actions is not None:
+                recovered_snapshot.append((thread_id, actions))
         return [
             {
                 "thread_id": thread_id,
@@ -724,7 +774,7 @@ def create_app(
                     for action in actions
                 ],
             }
-            for thread_id, actions in pending_snapshot
+            for thread_id, actions in recovered_snapshot
         ]
 
     @app.get("/refunds", dependencies=[Depends(require_staff_auth)])
