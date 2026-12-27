@@ -265,6 +265,57 @@ def test_DEP9_migration_tracking_is_idempotent(tmp_path: Path) -> None:
     ) == 1
 
 
+def test_DEP9_migration_uses_autocommit_for_checkpoint_setup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import migrate_database
+
+    class MigrationConnection(_Connection):
+        def __init__(self) -> None:
+            super().__init__()
+            self.autocommit = False
+            self.transaction_calls = 0
+
+        @contextmanager
+        def transaction(self) -> Generator[MigrationConnection, None, None]:
+            self.transaction_calls += 1
+            yield self
+
+    connection = MigrationConnection()
+    connect_options: dict[str, Any] = {}
+    checkpointer_setup = False
+
+    def connect(database_url: str, **kwargs: Any) -> MigrationConnection:
+        assert database_url == "postgresql://migration.example/database"
+        connect_options.update(kwargs)
+        connection.autocommit = kwargs.get("autocommit", False)
+        return connection
+
+    class FakePostgresSaver:
+        def __init__(self, saver_connection: MigrationConnection) -> None:
+            assert saver_connection is connection
+
+        def setup(self) -> None:
+            nonlocal checkpointer_setup
+            assert connection.autocommit
+            checkpointer_setup = True
+
+    monkeypatch.setattr(migrate_database, "load_dotenv", lambda: None)
+    monkeypatch.setattr(
+        migrate_database,
+        "get_migration_database_url",
+        lambda: "postgresql://migration.example/database",
+    )
+    monkeypatch.setattr(migrate_database.psycopg, "connect", connect)
+    monkeypatch.setattr(migrate_database, "PostgresSaver", FakePostgresSaver)
+
+    migrate_database.main()
+
+    assert connect_options["autocommit"] is True
+    assert connection.transaction_calls == 1
+    assert checkpointer_setup
+
+
 def test_DEP9_applied_migration_checksum_supports_dict_rows(
     tmp_path: Path,
 ) -> None:

@@ -18,6 +18,7 @@ def main() -> None:
             database_url,
             row_factory=dict_row,
             prepare_threshold=None,
+            autocommit=True,
         ) as connection:
             applied = apply_migrations(connection)
             PostgresSaver(connection).setup()
