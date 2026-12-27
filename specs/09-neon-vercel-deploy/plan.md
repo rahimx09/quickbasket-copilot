@@ -17,8 +17,14 @@ operation for the synthetic JSON catalog. Run both against the direct Neon
 connection before deploying. Runtime requests use the pooled connection.
 Use LangGraph's Postgres checkpointer for chat and guardrail state; persist
 approval projections, hashed staff sessions, and sanitized event records in
-Postgres as well. Serialize same-thread chat/approval operations with
-database-backed coordination, and enforce refund uniqueness transactionally.
+Postgres as well. Before each graph turn, persist a per-thread recovery marker.
+If an interrupted checkpoint exists but its approval projection is missing,
+reconcile the empty marker for that thread from the checkpoint's interrupt
+state before chat, queue display, or a staff decision. Do not clear a marker
+while its thread lock is active; clear it after the lock ends if the
+checkpoint has no pending interrupt. Serialize same-thread chat/approval
+operations with database-backed coordination, and enforce refund uniqueness
+transactionally.
 
 Make the FastAPI application discoverable from a top-level Vercel entrypoint.
 Do not run schema changes or seed data during import/build. Set one function
@@ -29,9 +35,9 @@ origin and preserve existing injected test dependencies.
 
 | File | New or changed | What it does |
 |---|---|---|
-| `copilot/persistence.py` | New | Own Postgres connection/pool setup, migrations, and persistent store/session/approval/event adapters with explicit resource ownership. |
+| `copilot/persistence.py` | New | Own Postgres connection/pool setup, migrations, and persistent store/session/approval/event adapters, including per-thread recovery markers, with explicit resource ownership. |
 | `copilot/store.py` | Changed | Preserve the current in-memory `Store` contract; add or expose the shared store protocol needed by the database-backed implementation without changing existing outputs. |
-| `copilot/api.py` | Changed | Select persistent components in configured deployment mode; retain dependency injection for offline tests; persist sessions/approvals/events and use cross-instance thread coordination. |
+| `copilot/api.py` | Changed | Select persistent components in configured deployment mode; retain dependency injection for offline tests; persist sessions/approvals/events, mark active turns before graph execution, and recover approval projections from checkpoint interrupts. |
 | `copilot/agent.py` | Changed | Accept the Postgres checkpointer and durable event writer through the existing construction boundary; preserve the five tools and middleware behavior. |
 | `copilot/logs.py` | Changed | Preserve `log_event`/`summarize_logs` contracts and JSONL schema; support durable event persistence without bypassing recursive redaction. |
 | `migrations/001_initial.sql` | New | Create normalized catalog and transaction tables, counters/constraints, staff sessions, pending approvals, and event records. |
@@ -91,6 +97,14 @@ service, or custom-metrics product is added.
 - Keep the graph's thread ID as the storage key. Persist the existing
   checkpoint state, including strike count and interrupt state. Store pending
   action projections separately for the existing approval-queue contract.
+- Mark a thread active before starting its graph turn. When the stored
+  approval actions are absent or only the empty recovery marker exists,
+  inspect that thread's checkpoint tasks for the pending interrupt; restore
+  its action requests before allowing chat or a staff decision. Clear the
+  marker when the checkpoint has no pending interrupt and the thread lock is
+  inactive. Preserve active markers during an in-flight turn so a concurrent
+  queue read cannot erase them. Do not scan unrelated conversation
+  checkpoints to build the staff queue.
 - Store only the hash of the opaque staff cookie; use expiry and revocation
   checks in Postgres so requests routed to different instances share
   authorization state.
@@ -133,6 +147,9 @@ service, or custom-metrics product is added.
 | Live synthetic checkpoint and approval-restart smoke | DEP-3a, DEP-3b | Manual, after Neon setup |
 | `test_DEP3_postgres_state_persists_approvals_and_hashes_sessions`, `test_DEP3_expired_postgres_staff_session_is_rejected` | DEP-3c | `tests/test_persistence.py` |
 | `test_DEP8_postgres_event_sink_persists_redacted_summary` | DEP-3d, DEP-7a, DEP-8a | `tests/test_persistence.py` |
+| `test_DEP3_checkpointed_interrupt_recovers_missing_approval_projection`, `test_DEP3_empty_recovery_marker_is_cleared_without_interrupt` | DEP-3e | `tests/test_api.py` |
+| `test_DEP3_active_empty_marker_is_retained_until_thread_finishes` | DEP-3e | `tests/test_api.py` |
+| `test_DEP3_postgres_recovery_marker_is_idempotent`, `test_DEP3_postgres_recovery_marker_survives_active_thread_lease` | DEP-3e | `tests/test_persistence.py` |
 | Existing offline API suite | DEP-4a | `tests/test_api.py` |
 | `test_DEP4_vercel_mode_requires_database_url`, `test_DEP14_storage_errors_fail_explicitly_without_leaking_details` | DEP-4b, DEP-14a | `tests/test_api.py` |
 | `test_DEP6_postgres_refund_is_rechecked_and_uses_stable_id` | DEP-6a (offline rule/sequence coverage) | `tests/test_persistence.py` |
@@ -157,6 +174,7 @@ release evidence; they do not become a dependency of `uv run pytest`.
 | Postgres semantics differ from the current in-memory store | Preserve the public store contract, use focused compatibility tests, and manually verify synthetic boundary cases against the new Neon project. |
 | Concurrent approval/refund writes race | Use cross-instance database coordination, transaction boundaries, uniqueness constraints, and conflict responses; test race cases. |
 | PII is checkpointed before middleware masks it | Mask input at the API boundary before durable checkpointing, and assert stored values in tests. |
+| A process stops after an approval interrupt is checkpointed but before its projection is written | Write a recovery marker before graph execution and reconcile only marked threads from their checkpoint state before exposing or resuming approvals. |
 | Neon Free suspends idle compute or reaches a quota | Use the pooled connection, allow normal wake-up behavior, report failures explicitly, monitor usage, and do not upgrade automatically. |
 | Vercel build imports the app without runtime secrets | Keep build/import side-effect-free; do not make a database call, migration, seed, or model request during import. |
 | Vercel Hobby terms differ from an actual commercial deployment need | Describe the deployment as educational/non-commercial only; pause before any business use or paid-plan decision. |

@@ -1,7 +1,7 @@
 # Spec: Neon Persistence and Vercel Deployment
 
 - Feature: 09 Neon persistence and Vercel deployment
-- Status: Implementation underway; offline checks passed; live provider verification pending
+- Status: Merged to `main`; approval-recovery correction in progress; live provider verification pending
 
 > A spec says WHAT and WHY. See `plan.md` for implementation choices.
 
@@ -112,6 +112,15 @@ project, not a commercial customer-support service. Use made-up data only.
 - **DEP-3d:** Given an event is emitted in database mode, when the original
   function instance disappears, then the durable event is included in the
   staff log summary and remains PII/secret-safe.
+- **DEP-3e:** Given a chat turn is about to run, when the API records a durable
+  per-thread recovery marker before invoking the graph and the process stops
+  after an approval interrupt is checkpointed but before its projection is
+  saved, then the approval queue, approval decision route, and same-thread
+  chat route reconstruct the pending actions from that checkpoint after the
+  thread lock is released or expires, persist the safe projection, and do not
+  resume or execute the action without a staff decision. If the checkpoint has
+  no pending interrupt, preserve the marker while its lock is active; clear it
+  after the lock ends and show no approval.
 - **DEP-4a:** Given tests run without `DATABASE_URL`, when the existing
   in-memory API/store tests execute, then they remain isolated, offline, and
   pass without model credentials or a database.
@@ -157,7 +166,8 @@ project, not a commercial customer-support service. Use made-up data only.
 
 - Two simultaneous refund attempts target the same order/SKU.
 - A process stops after the LangGraph checkpoint records an interrupt but
-  before the API updates its pending-approval projection.
+  before the API updates its pending-approval projection; the durable
+  recovery marker must allow the projection to be rebuilt from the checkpoint.
 - A database connection fails while writing a ticket, refund, session, or
   event; the caller must not receive a success-shaped response.
 - A staff session expires or is revoked while another request is in flight.

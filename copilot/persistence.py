@@ -61,6 +61,10 @@ class _Pool(Protocol):
 class RuntimeState(Protocol):
     def lock_thread(self, thread_id: str) -> ContextManager[None]: ...
 
+    def mark_thread_active(self, thread_id: str) -> None: ...
+
+    def thread_is_active(self, thread_id: str) -> bool: ...
+
     def get_pending_actions(
         self,
         thread_id: str,
@@ -320,6 +324,11 @@ class InMemoryRuntimeState:
         with thread_lock:
             yield
 
+    def thread_is_active(self, thread_id: str) -> bool:
+        with self._thread_locks_guard:
+            thread_lock = self._thread_locks.get(thread_id)
+            return thread_lock is not None and thread_lock.locked()
+
     def get_pending_actions(
         self,
         thread_id: str,
@@ -327,6 +336,10 @@ class InMemoryRuntimeState:
         with self.pending_actions_lock:
             actions = self.pending_actions.get(thread_id)
             return None if actions is None else list(actions)
+
+    def mark_thread_active(self, thread_id: str) -> None:
+        with self.pending_actions_lock:
+            self.pending_actions.setdefault(thread_id, [])
 
     def set_pending_actions(
         self,
@@ -482,6 +495,18 @@ class PostgresRuntimeState:
                 release_error
             )
 
+    def thread_is_active(self, thread_id: str) -> bool:
+        with self._pool.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT 1
+                FROM thread_locks
+                WHERE thread_id = %s AND lease_expires_at > now()
+                """,
+                (thread_id,),
+            ).fetchone()
+        return row is not None
+
     def get_pending_actions(
         self,
         thread_id: str,
@@ -499,6 +524,17 @@ class PostgresRuntimeState:
         ):
             raise RuntimeError("Stored pending approval actions are invalid.")
         return actions
+
+    def mark_thread_active(self, thread_id: str) -> None:
+        with self._pool.connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO pending_approvals (thread_id, actions)
+                VALUES (%s, %s)
+                ON CONFLICT (thread_id) DO NOTHING
+                """,
+                (thread_id, Jsonb([])),
+            )
 
     def set_pending_actions(
         self,
