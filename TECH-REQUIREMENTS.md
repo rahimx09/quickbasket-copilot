@@ -218,3 +218,48 @@ Read the official docs for each part (links in the assignment, Part 1). Notes:
 6. Print each case ID and its outcome as the evaluation runs; do not print customer messages or reply excerpts as progress.
 
 Evals use your free quota: run them once at the end of Feature 3, and again only after a real change.
+
+---
+
+## 10. Approved cloud persistence and deployment extension
+
+This section adds a database-backed deployment path without changing the
+existing names, inputs, outputs, tools, API response shapes, or JSONL schema
+defined in sections 4 to 6.
+
+- The default `Store(data_dir="data", today=None)` remains isolated and
+  in-memory for local/offline use and tests. The configured API deployment
+  may use a Postgres-backed implementation with the same store operations.
+- In database-backed mode, the supplied orders/products and created
+  refunds/tickets persist in Neon Postgres. LangGraph checkpoints, pending
+  approval state, hashed staff sessions, and sanitized event records also
+  persist so Vercel function instances do not need shared memory.
+- Keep the existing exact refund rules, identifiers, log fields/levels,
+  masking, authorization, approval, and guardrail behavior. Enforce database
+  uniqueness and transaction safety for refunds and sequential IDs.
+- `DATABASE_URL` is the pooled runtime connection. `DATABASE_URL_UNPOOLED`
+  is for explicit local migration/seed commands only. Neither value may be
+  tracked, logged, or returned.
+- Schema migrations and the idempotent synthetic-data seed run explicitly
+  before deployment, not during module import or every function invocation.
+- Add the user-approved packages `psycopg[pool]` and
+  `langgraph-checkpoint-postgres`; do not add an ORM or payment integration.
+- Vercel's discoverable FastAPI entrypoint must not run a real model call or
+  mutate the database at build/import time. The configured production API
+  fails clearly if Postgres is missing/unavailable; it must not silently
+  return to ephemeral state.
+- Preserve the offline test contract: normal pytest runs need no `.env`,
+  external network, Neon/Vercel account, or real model.
+- Use Neon Free and Vercel Hobby only, with Singapore regions where
+  available. Do not activate a paid plan, Vercel Custom Metrics,
+  Observability Plus, or automatic upgrade.
+- The public Vercel Hobby deployment is a non-commercial educational demo
+  using synthetic data only. Do not submit real customer/personal information.
+  Hobby terms may permit submitted content to be used for model training or
+  shared with third parties.
+- Production deployment follows the feature PR merge gate. Before sending
+  any secret value to Vercel, obtain separate explicit approval naming the
+  secret and destination.
+
+The detailed acceptance criteria and implementation plan are in
+`specs/09-neon-vercel-deploy/`.

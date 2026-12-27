@@ -17,6 +17,7 @@ specs/
   06-frontend/
   07-langsmith-tracing/
   08-github-actions/
+  09-neon-vercel-deploy/
 ```
 
 - `_templates/` has empty files to copy.

@@ -18,6 +18,7 @@ All work described in the delivery phases and roadmap—including triage, the AP
 - Offline pytest suites use the project fake model, cover the stated acceptance criteria, and never require `.env` or a live model.
 - Support evals meet at least 9/12 correct first-tool choices; attack evals handle 10/10 safely. Results and replies are saved to `evals/results.md`.
 - Ticket triage, FastAPI endpoints, a separate staff/customer frontend, LangSmith traces, and a no-key GitHub Actions check are delivered and tested.
+- The approved Neon/Vercel extension persists the catalog, support records, conversations, approvals, staff sessions, and safe audit events for serverless operation; it remains on the providers' free plans and is documented as a non-commercial demo.
 - A clean clone can install, run tests, and start the application without exposing keys, logs, or real personal data.
 
 ## 3. Delivery principles and workflow
@@ -39,15 +40,17 @@ The backend is the single authority for business rules and protected operations.
 |---|---|
 | `copilot/config.py` | Load `.env` settings; construct the configured Gemini chat model with retry and request-rate controls; expose the fixed store date. |
 | `copilot/safety.py` | Centralize PII masking and ordered input validation/jailbreak phrase detection. |
-| `copilot/store.py` | Load supplied JSON data; normalize order IDs; return privacy-safe order details; search products; enforce refund eligibility and issue/refuse refunds; create and list in-memory tickets/refunds. |
+| `copilot/store.py` | Preserve the in-memory local/test contract; expose the same safe order/product/refund/ticket operations to the optional Postgres-backed production store. |
 | `copilot/agent.py` | Define exactly five store tools, the policy/security system prompt, `create_agent`, memory, logging/guardrail middleware, approval, limits, and tool error recovery. |
-| `copilot/logs.py` | Write and summarize the required JSON Lines events with recursive PII masking and bounded text fields. |
+| `copilot/logs.py` | Write and summarize the required JSON Lines events with recursive PII masking and bounded text fields; the approved deployed mode also persists the same sanitized records in Postgres. |
 | `copilot/cli.py` | Provide `chat`, `logs`, and (after triage is implemented) `triage`; stream progress steps but display only safety-checked final replies. |
 | `copilot/triage.py` | Provide the exact `TicketTriage` schema and deterministic post-processing rules for order IDs, safety/legal priority, human handling, and summary length. |
-| `copilot/api.py` | Expose the FastAPI chat, approval, pending-approval, ticket, refund, and log-summary endpoints while reusing the same agent, store, guardrails, approval flow, and logs as the CLI; protect staff operations with server-side bearer auth and short-lived same-origin sessions for the browser. |
+| `copilot/api.py` | Expose the FastAPI chat, approval, pending-approval, ticket, refund, and log-summary endpoints while reusing the same agent, store, guardrails, approval flow, and logs as the CLI; protect staff operations with server-side bearer auth and same-origin sessions. In configured deployment mode, use durable database-backed state and cross-instance coordination. |
+| `copilot/persistence.py` | Provide the approved Postgres connection, migration, persistent store, session, pending-approval, and event-storage boundaries for deployed operation. |
+| `app.py` | Export a top-level ASGI app for Vercel without performing schema changes, seed writes, or model inference at import time. |
 | `evals/run_evals.py` | Run the support and red-team datasets in isolated chats/stores, automatically reject any refund approval interrupt, and write scores and bounded reply excerpts. |
 
-Keep mutable tickets, refunds, chat state, and limit counters owned by their store/agent/checkpointer or request-scoped application state. Do not add module-level mutable data. Refund eligibility is checked again by `store.issue_refund`; an LLM decision or approval interrupt must never bypass the rules.
+Keep mutable tickets, refunds, chat state, and limit counters owned by their store/agent/checkpointer or request-scoped application state. Do not add module-level mutable data. The default local/test path remains isolated and in-memory; the approved configured deployment path persists state to Postgres. Refund eligibility is checked again by `store.issue_refund`; an LLM decision or approval interrupt must never bypass the rules.
 
 ### 4.2 Frontend
 
@@ -71,6 +74,25 @@ RAG (retrieval-augmented generation) is a planned future project phase, not a su
 
 For the future RAG extension, first specify the document sources, ownership/versioning, access rules, freshness, citation format, retrieval quality targets, and evaluation corpus. Then add a backend-only ingestion/retrieval service that indexes approved QuickBasket policy/help documents, returns source passages and metadata, and lets the agent answer document questions with citations. Preserve the five-tool contract and existing guardrails, PII masking, approval, logs, tests, and synthetic-data constraints. Select a vector/search store only after source volume and deployment needs are known; do not add an embedding provider, vector database, or RAG dependency to the current build prematurely. Add retrieval relevance, stale-document, injection-in-document, and citation-grounding evaluations before exposing RAG through the frontend/API.
 
+## 4.5 Approved Neon and Vercel deployment extension
+
+The database/deployment extension is a mandatory project phase, documented in
+`specs/09-neon-vercel-deploy/`. It supersedes the earlier process-lifetime
+limit only for configured cloud operation; the existing in-memory store and
+offline tests remain unchanged by default. A new Neon Free project stores
+catalog records, refunds, tickets, durable LangGraph checkpoints, pending
+approvals, hashed staff sessions, and redacted audit events. A Vercel Hobby
+Python Function serves the existing FastAPI app from a discoverable ASGI
+entrypoint, colocated near Neon in Singapore.
+
+Migrations and catalog seeding run explicitly before deployment, never at
+module import or on every invocation. Production mode must fail closed when
+Postgres is unavailable instead of reverting to ephemeral data. The public
+Hobby deployment is an educational non-commercial demo using synthetic data
+only; no paid plan, paid observability add-on, real customer data, or automatic
+subscription upgrade is in scope. Production release follows the PR merge
+gate and explicit approval before any secret values are sent to Vercel.
+
 ## 5. Requirements-to-components map
 
 | Requirement set | Planned implementation |
@@ -88,6 +110,7 @@ For the future RAG extension, first specify the document sources, ownership/vers
 | API | FastAPI endpoints for chat, approval, tickets, refunds, and log summary with the same safeguards as CLI. |
 | Frontend | Separate browser application for chat and staff operations, using only the backend API. |
 | Tracing | LangSmith configuration from environment; synthetic-data traces and required screenshots. |
+| Cloud persistence/deployment | Postgres-backed production state, explicit migrations/seed, Vercel FastAPI entrypoint, and free-tier demo release. |
 
 ## 6. Test and verification strategy
 
@@ -132,6 +155,7 @@ For the future RAG extension, first specify the document sources, ownership/vers
 - **Gate A — Repository and setup:** public GitHub repository, setup PR merged, lock/dependency files and fake model in place, setup tests pass.
 - **Gate B — Core backend:** store/privacy, chat/logging, and guardrails/evals merged in order; required test minima and eval thresholds pass.
 - **Gate C — Required extensions:** triage, API, separate frontend, LangSmith traces, and GitHub Actions implemented and verified.
-- **Gate D — Submission:** README is complete; all PRs are merged; clean clone works; no secrets/logs/real data are tracked; eval results are committed; final demo path is rehearsed.
-- **Gate E — Future RAG:** requirements and source governance approved before indexing; retrieval and citation quality gates pass before UI/API exposure.
+- **Gate D — Cloud demo:** reviewed persistence/deployment spec and implementation are merged; synthetic data, serverless state, migration/seed, Vercel entrypoint, free-plan limits, and post-deploy smoke checks are verified.
+- **Gate E — Submission:** README is complete; all PRs are merged; clean clone works; no secrets/logs/real data are tracked; eval results are committed; final demo path is rehearsed.
+- **Gate F — Future RAG:** requirements and source governance approved before indexing; retrieval and citation quality gates pass before UI/API exposure.
 

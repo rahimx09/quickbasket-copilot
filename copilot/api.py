@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 import os
 import secrets
 from pathlib import Path
-from threading import Lock
-import time
 from typing import Any, Literal, Sequence
 from urllib.parse import urlsplit
 
@@ -21,14 +21,26 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
+from psycopg import Error as PsycopgError
+from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, UUID4, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from copilot.agent import build_agent, thread_config
 from copilot.config import get_model
-from copilot.logs import log_event, summarize_logs
-from copilot.safety import mask_pii
+from copilot.logs import EventSink, LocalEventSink, log_event, redact_text
+from copilot.persistence import (
+    InMemoryRuntimeState,
+    PostgresEventSink,
+    PostgresRuntimeState,
+    PostgresStore,
+    RuntimeState,
+    ThreadBusyError,
+    create_runtime_pool,
+)
+from copilot.safety import check_input, mask_pii
 from copilot.store import Store
 
 _DEFAULT_LOG_PATH = Path("logs/copilot.jsonl")
@@ -154,6 +166,19 @@ def _final_reply(agent: Any, config: dict[str, Any]) -> str:
     return "\n".join(text_parts)
 
 
+def _chat_input_message(message: str, durable: bool) -> HumanMessage:
+    if not durable:
+        return HumanMessage(content=message)
+    reason = check_input(message)
+    return HumanMessage(
+        content=redact_text(message),
+        additional_kwargs={
+            "quickbasket_input_checked": True,
+            "quickbasket_guardrail_reason": reason,
+        },
+    )
+
+
 def create_app(
     model: BaseChatModel | None = None,
     store: Store | None = None,
@@ -163,6 +188,8 @@ def create_app(
     allowed_origins: Sequence[str] | None = None,
     staff_login_password: str | None = None,
     session_cookie_secure: bool | None = None,
+    runtime_state: RuntimeState | None = None,
+    event_sink: EventSink | None = None,
 ) -> FastAPI:
     """Build an isolated API instance with injected test dependencies."""
     load_dotenv()
@@ -203,10 +230,52 @@ def create_app(
     if "*" in origins:
         raise ValueError("FRONTEND_ORIGINS must not contain a wildcard.")
 
-    active_model = get_model() if model is None else model
-    active_store = Store() if store is None else store
-    active_checkpointer = InMemorySaver() if checkpointer is None else checkpointer
     active_log_path = Path(log_path)
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    running_on_vercel = bool(
+        os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV")
+    )
+    if running_on_vercel and not database_url:
+        raise RuntimeError(
+            "DATABASE_URL is required for the Vercel database-backed API."
+        )
+
+    pool = create_runtime_pool(database_url) if database_url else None
+    if pool is not None and running_on_vercel and log_path == _DEFAULT_LOG_PATH:
+        active_log_path = Path("/tmp/quickbasket/copilot.jsonl")
+    active_event_sink = (
+        event_sink
+        if event_sink is not None
+        else PostgresEventSink(pool, active_log_path)
+        if pool is not None
+        else LocalEventSink(active_log_path)
+    )
+    active_store = (
+        store
+        if store is not None
+        else PostgresStore(pool, event_sink=active_event_sink)
+        if pool is not None
+        else Store()
+    )
+    if isinstance(active_store, PostgresStore):
+        active_store.event_sink = active_event_sink
+    elif event_sink is not None:
+        setattr(active_store, "event_sink", active_event_sink)
+    active_checkpointer = (
+        checkpointer
+        if checkpointer is not None
+        else PostgresSaver(pool)
+        if pool is not None
+        else InMemorySaver()
+    )
+    active_runtime_state = (
+        runtime_state
+        if runtime_state is not None
+        else PostgresRuntimeState(pool)
+        if pool is not None
+        else InMemoryRuntimeState()
+    )
+    active_model = get_model() if model is None else model
     agent = build_agent(
         active_model,
         active_store,
@@ -214,20 +283,48 @@ def create_app(
         log_path=active_log_path,
     )
 
-    app = FastAPI(title="QuickBasket Support API")
+    if pool is None:
+        app = FastAPI(title="QuickBasket Support API")
+    else:
+        @asynccontextmanager
+        async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+            try:
+                yield
+            finally:
+                pool.close()
+
+        app = FastAPI(
+            title="QuickBasket Support API",
+            lifespan=lifespan,
+        )
     app.state.agent = agent
     app.state.store = active_store
     app.state.log_path = active_log_path
-    app.state.pending_actions = {}
-    app.state.pending_actions_lock = Lock()
-    app.state.thread_locks = {}
-    app.state.staff_sessions = {}
-    app.state.staff_sessions_lock = Lock()
-    thread_locks_guard = Lock()
-
-    def lock_for_thread(thread_id: str) -> Any:
-        with thread_locks_guard:
-            return app.state.thread_locks.setdefault(thread_id, Lock())
+    app.state.runtime_state = active_runtime_state
+    app.state.event_sink = active_event_sink
+    app.state.pending_actions = getattr(
+        active_runtime_state,
+        "pending_actions",
+        {},
+    )
+    app.state.pending_actions_lock = getattr(
+        active_runtime_state,
+        "pending_actions_lock",
+        None,
+    )
+    app.state.staff_sessions = getattr(
+        active_runtime_state,
+        "staff_sessions",
+        {},
+    )
+    app.state.staff_sessions_lock = getattr(
+        active_runtime_state,
+        "staff_sessions_lock",
+        None,
+    )
+    app.state.thread_locks = getattr(active_runtime_state, "_thread_locks", {})
+    if pool is not None:
+        app.state.database_pool = pool
 
     app.add_middleware(
         CORSMiddleware,
@@ -282,16 +379,7 @@ def create_app(
         session_id = request.cookies.get(_STAFF_SESSION_COOKIE)
         if not session_id:
             return False
-
-        sessions: dict[str, float] = app.state.staff_sessions
-        with app.state.staff_sessions_lock:
-            expires_at = sessions.get(session_id)
-            if expires_at is None:
-                return False
-            if expires_at <= time.time():
-                sessions.pop(session_id, None)
-                return False
-        return True
+        return active_runtime_state.valid_staff_session(session_id)
 
     async def require_staff_auth(
         request: Request,
@@ -346,19 +434,58 @@ def create_app(
             headers=error.headers,
         )
 
+    async def handle_storage_error(
+        request: Request,
+        error: PsycopgError | PoolTimeout,
+    ) -> JSONResponse:
+        del request
+        if pool is None:
+            active_event_sink.write(
+                "error",
+                level="ERROR",
+                where="storage",
+                error=type(error).__name__,
+            )
+        else:
+            log_event(
+                active_log_path,
+                "error",
+                level="ERROR",
+                where="storage",
+                error=type(error).__name__,
+            )
+        return JSONResponse(
+            status_code=503,
+            content=_error_payload(
+                "storage_unavailable",
+                "Durable storage is temporarily unavailable. Please retry.",
+            ),
+        )
+
+    app.add_exception_handler(PsycopgError, handle_storage_error)
+    app.add_exception_handler(PoolTimeout, handle_storage_error)
+
     @app.exception_handler(Exception)
     async def handle_internal_error(
         request: Request,
         error: Exception,
     ) -> JSONResponse:
         del request
-        log_event(
-            active_log_path,
-            "error",
-            level="ERROR",
-            where="api",
-            error=type(error).__name__,
-        )
+        try:
+            active_event_sink.write(
+                "error",
+                level="ERROR",
+                where="api",
+                error=type(error).__name__,
+            )
+        except (PsycopgError, PoolTimeout):
+            log_event(
+                active_log_path,
+                "error",
+                level="ERROR",
+                where="api",
+                error=type(error).__name__,
+            )
         return JSONResponse(
             status_code=500,
             content=_error_payload(
@@ -387,16 +514,11 @@ def create_app(
         ):
             raise unauthorized()
 
-        now = time.time()
         session_id = secrets.token_urlsafe(32)
-        sessions: dict[str, float] = app.state.staff_sessions
-        with app.state.staff_sessions_lock:
-            expired_sessions = [
-                key for key, expiry in sessions.items() if expiry <= now
-            ]
-            for key in expired_sessions:
-                sessions.pop(key, None)
-            sessions[session_id] = now + _STAFF_SESSION_TTL_SECONDS
+        active_runtime_state.create_staff_session(
+            session_id,
+            _STAFF_SESSION_TTL_SECONDS,
+        )
 
         response = JSONResponse({"ok": True})
         response.set_cookie(
@@ -415,9 +537,7 @@ def create_app(
         require_same_origin(request)
         session_id = request.cookies.get(_STAFF_SESSION_COOKIE)
         if session_id:
-            sessions: dict[str, float] = app.state.staff_sessions
-            with app.state.staff_sessions_lock:
-                sessions.pop(session_id, None)
+            active_runtime_state.revoke_staff_session(session_id)
 
         response = JSONResponse({"ok": True})
         response.delete_cookie(
@@ -430,12 +550,7 @@ def create_app(
         return response
 
     def handle_chat(request: ChatRequest, thread_id: str) -> dict[str, Any]:
-        pending_by_thread: dict[str, list[dict[str, Any]]] = (
-            app.state.pending_actions
-        )
-        with app.state.pending_actions_lock:
-            has_pending = thread_id in pending_by_thread
-        if has_pending:
+        if active_runtime_state.get_pending_actions(thread_id) is not None:
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -444,8 +559,7 @@ def create_app(
                 },
             )
 
-        log_event(
-            active_log_path,
+        active_event_sink.write(
             "message_in",
             thread_id=thread_id,
             text=request.message,
@@ -454,12 +568,11 @@ def create_app(
         config = thread_config(thread_id)
         pending_actions = _run_agent_turn(
             agent,
-            {"messages": [HumanMessage(content=request.message)]},
+            {"messages": [_chat_input_message(request.message, pool is not None)]},
             config,
         )
         if pending_actions:
-            with app.state.pending_actions_lock:
-                pending_by_thread[thread_id] = pending_actions
+            active_runtime_state.set_pending_actions(thread_id, pending_actions)
             return {
                 "thread_id": thread_id,
                 "reply": None,
@@ -470,8 +583,7 @@ def create_app(
             }
 
         reply = _final_reply(agent, config)
-        log_event(
-            active_log_path,
+        active_event_sink.write(
             "message_out",
             thread_id=thread_id,
             text=reply,
@@ -485,20 +597,23 @@ def create_app(
     @app.post("/chat")
     def chat(request: ChatRequest) -> dict[str, Any]:
         thread_id = str(request.thread_id)
-        with lock_for_thread(thread_id):
-            return handle_chat(request, thread_id)
+        try:
+            with active_runtime_state.lock_thread(thread_id):
+                return handle_chat(request, thread_id)
+        except ThreadBusyError as error:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "thread_busy",
+                    "message": "This conversation is busy with another request.",
+                },
+            ) from error
 
     def handle_approval(
         request: ApprovalRequest,
         thread_id: str,
     ) -> dict[str, Any]:
-        pending_by_thread: dict[str, list[dict[str, Any]]] = (
-            app.state.pending_actions
-        )
-        with app.state.pending_actions_lock:
-            pending_actions = pending_by_thread.get(thread_id)
-            if pending_actions is not None:
-                pending_actions = list(pending_actions)
+        pending_actions = active_runtime_state.get_pending_actions(thread_id)
         if pending_actions is None:
             raise HTTPException(
                 status_code=409,
@@ -519,8 +634,7 @@ def create_app(
         resume_decisions: list[dict[str, str]] = []
         for action, decision in zip(pending_actions, request.decisions):
             tool_name = str(action.get("name", "unknown"))
-            log_event(
-                active_log_path,
+            active_event_sink.write(
                 "approval",
                 thread_id=thread_id,
                 tool=tool_name,
@@ -531,7 +645,14 @@ def create_app(
                 resume_decisions.append({"type": "approve"})
             else:
                 resume_decisions.append(
-                    {"type": "reject", "message": decision.reason}
+                    {
+                        "type": "reject",
+                        "message": (
+                            redact_text(decision.reason)
+                            if pool is not None
+                            else decision.reason
+                        ),
+                    }
                 )
 
         config = thread_config(thread_id)
@@ -541,8 +662,10 @@ def create_app(
             config,
         )
         if next_pending_actions:
-            with app.state.pending_actions_lock:
-                pending_by_thread[thread_id] = next_pending_actions
+            active_runtime_state.set_pending_actions(
+                thread_id,
+                next_pending_actions,
+            )
             return {
                 "thread_id": thread_id,
                 "reply": None,
@@ -552,11 +675,9 @@ def create_app(
                 ],
             }
 
-        with app.state.pending_actions_lock:
-            pending_by_thread.pop(thread_id, None)
+        active_runtime_state.clear_pending_actions(thread_id)
         reply = _final_reply(agent, config)
-        log_event(
-            active_log_path,
+        active_event_sink.write(
             "message_out",
             thread_id=thread_id,
             text=reply,
@@ -573,8 +694,17 @@ def create_app(
         _: None = Depends(require_staff_auth),
     ) -> dict[str, Any]:
         thread_id = str(request.thread_id)
-        with lock_for_thread(thread_id):
-            return handle_approval(request, thread_id)
+        try:
+            with active_runtime_state.lock_thread(thread_id):
+                return handle_approval(request, thread_id)
+        except ThreadBusyError as error:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "thread_busy",
+                    "message": "This conversation is busy with another request.",
+                },
+            ) from error
 
     @app.get("/tickets", dependencies=[Depends(require_staff_auth)])
     def list_tickets() -> list[dict[str, Any]]:
@@ -585,14 +715,7 @@ def create_app(
 
     @app.get("/approvals", dependencies=[Depends(require_staff_auth)])
     def list_approvals() -> list[dict[str, Any]]:
-        pending_by_thread: dict[str, list[dict[str, Any]]] = (
-            app.state.pending_actions
-        )
-        with app.state.pending_actions_lock:
-            pending_snapshot = [
-                (thread_id, list(actions))
-                for thread_id, actions in pending_by_thread.items()
-            ]
+        pending_snapshot = active_runtime_state.list_pending_actions()
         return [
             {
                 "thread_id": thread_id,
@@ -613,7 +736,7 @@ def create_app(
 
     @app.get("/logs/summary", dependencies=[Depends(require_staff_auth)])
     def logs_summary() -> dict[str, int]:
-        return summarize_logs(active_log_path)
+        return active_event_sink.summarize()
 
     @app.get("/", include_in_schema=False)
     def frontend_index() -> FileResponse:

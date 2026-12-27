@@ -174,7 +174,28 @@ G5 system instructions and G8 refund approval ship with the first executable age
 
 **Exit check:** clean clone works, docs reflect actual implementation and results, security checklist is clean, demo is explainable.
 
-## Phase 11 — Future RAG capability
+## Phase 11 — Neon persistence and Vercel demo deployment
+
+**Branch:** `feature/09-neon-vercel-deploy`
+
+**Spec folder:** `specs/09-neon-vercel-deploy/`
+
+**Scope:** durable production state for all four datasets and serverless runtime state; deploy the existing FastAPI application to Vercel. This is a public educational/non-commercial demo on free plans, not a commercial QuickBasket service.
+
+1. Commit and review the feature spec, plan, tasks, and validation record before implementation. Keep the local/offline store contract intact.
+2. Verify the current official Neon and Vercel terms, free-tier limits, region availability, and selected account plan. Create a new Neon Free project in Singapore (`aws-ap-southeast-1`) and use Vercel Hobby's nearby single region (`sin1`); do not change subscription plans or enable paid features.
+3. Add approved Postgres dependencies (`psycopg[pool]` and `langgraph-checkpoint-postgres`) and versioned SQL migrations for orders, products, refunds, tickets, counters, hashed staff sessions, pending approvals, and sanitized event records.
+4. Add an idempotent one-time seed of the supplied synthetic catalog. Use the direct/unpooled database connection only for migrations/seeding and the pooled connection for runtime.
+5. Add the Postgres-backed store while preserving all existing public store behavior and the default in-memory implementation for tests/local development. Recheck refund policy and record an eligible refund atomically; prevent duplicate refunds across concurrent instances.
+6. Persist LangGraph checkpoints, pending approval projections, staff sessions, and audit events; make thread/approval concurrency safe across serverless instances. Redact PII before checkpoint persistence; never persist secrets or raw session tokens.
+7. Add a Vercel-discoverable FastAPI entrypoint and single-region configuration. Do not migrate, seed, or invoke the model at build/import time. Keep staff routes, same-origin cookies, and checked customer replies unchanged.
+8. Add offline adapter/API tests using fake models and controlled database adapters. Run the existing full suite with no database/network/model requirement; separately smoke-test migrations and state recovery against Neon with synthetic data.
+9. Update the environment example and README with setup/deploy steps, free-quota caveats, Vercel Hobby non-commercial terms, and a warning never to enter real customer/personal information. Do not configure paid Custom Metrics or production LangSmith tracing.
+10. Review the diff and secrets, record truthful validation, commit and push the feature branch, and pause at the user PR gate. Only after merge, request explicit consent for each named secret to be transferred to Vercel, then deploy and smoke-test the production demo.
+
+**Exit check:** the merged app survives instance replacement/restarts with durable safe state; Vercel serves the same guarded FastAPI/frontend flow from the merged primary branch; Neon and Vercel remain on free plans; no real customer data, paid add-on, or secret transfer occurred without approval.
+
+## Phase 12 — Future RAG capability
 
 **Branch/spec:** create a separately approved RAG feature branch and feature folder after the current assignment is complete.
 
@@ -202,8 +223,9 @@ GitHub starter repo
   -> LangSmith tracing
   -> GitHub Actions
   -> README, clean-clone verification, submission/demo
+  -> Neon persistence and Vercel demo deployment
   -> future RAG specification and implementation
 ```
 
-The dependency sequence is intentional: the backend safety and stable API must exist before the browser frontend; real-model evals follow the guardrail implementation; RAG follows the complete assignment and receives a separate specification and quality gate.
+The dependency sequence is intentional: the backend safety and stable API must exist before the browser frontend; real-model evals follow the guardrail implementation; durable cloud state and the public demo follow the complete API/frontend; RAG follows the deployment phase and receives a separate specification and quality gate.
 
