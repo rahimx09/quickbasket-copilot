@@ -1,4 +1,4 @@
-﻿"""HTTP API for guarded QuickBasket chat and authenticated staff operations."""
+"""HTTP API for guarded QuickBasket chat and authenticated staff operations."""
 
 from __future__ import annotations
 
@@ -822,7 +822,14 @@ def create_app(model: Any=None, store: Store|None=None, desk: Any=None, search: 
     load_dotenv()
     customers=load_customers() if customers is None else customers
     model=model if model is not None else get_model()
-    store=store if store is not None else Store()
+    from copilot.tickets import TicketDesk, detect_handover
+    from copilot.triage import _message_order_id
+    db=os.getenv("DB_PATH","db/quickbasket.db")
+    store=store if store is not None else Store(db_path=db)
+    desk=desk if desk is not None else TicketDesk(db)
+    if isinstance(desk,TicketDesk):
+        desk.model=model
+        desk.log_path=log_path
     search=search if search is not None else configured_search()
     agent=build_customer_agent(model,store,desk,search,customers,log_path=log_path)
     app=FastAPI(title="QuickBasket Customer Assistant")
@@ -866,7 +873,19 @@ def create_app(model: Any=None, store: Store|None=None, desk: Any=None, search: 
     @app.post("/api/chat")
     def customer_chat(body: CustomerMessage,cid: str=Depends(identity)) -> dict:
         with lock:
+            reason=detect_handover(body.message)
+            oid=_message_order_id(body.message)
+            if oid not in customers[cid]["order_ids"]:
+                oid=None
+            ticket=None
+            if reason:
+                ticket=desk.create(cid,reason,body.message[:200],order_id=oid,chat_summary=body.message)
             result=chat_once(agent,cid,body.chat_id,body.message)
+            if ticket and ticket.get("ok"):
+                result["ticket"]={k:ticket[k] for k in ("ticket_id","status")}
+            if result["ticket"]:
+                t=result["ticket"]
+                result["reply"]+=f"\nTicket {t['ticket_id']} ({t['status']}). Our team replies within 24 hours."
         return dict(chat_id=body.chat_id,**result)
 
     return app

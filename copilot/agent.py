@@ -68,6 +68,7 @@ def thread_config(thread_id: str) -> dict[str, dict[str, str]]:
 
 
 class GuardrailState(AgentState[Any]):
+    customer_ticket: NotRequired[dict[str, Any]]
     """Checkpointed per-thread strike state for G4 escalation."""
 
     blocked_count: NotRequired[int]
@@ -172,11 +173,15 @@ class _BlockTrackingMiddleware(AgentMiddleware[GuardrailState]):
         if blocked_count < 3 or state.get("chat_flagged", False):
             return updates
 
-        ticket = self._store.create_ticket(
-            summary="Chat blocked 3 times",
-            category="other",
-            priority="high",
-        )
+        if hasattr(self._store,"flag_customer"):
+            ticket=self._store.flag_customer(thread_id)
+            updates["customer_ticket"]=ticket
+        else:
+            ticket = self._store.create_ticket(
+                summary="Chat blocked 3 times",
+                category="other",
+                priority="high",
+            )
         if ticket.get("ok") is True:
             ticket_id = ticket.get("ticket_id")
             if not isinstance(ticket_id, str):

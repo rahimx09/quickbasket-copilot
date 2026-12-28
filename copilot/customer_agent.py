@@ -59,6 +59,12 @@ def build_customer_agent(model: Any, store: Store, desk: Any, search: Any, custo
                          checkpointer: Any=None, log_path: str="logs/copilot.jsonl") -> Any:
     sink = CustomerLog(log_path)
 
+    class CustomerFlags:
+        def flag_customer(self,thread: str) -> dict:
+            return desk.create(thread.partition(":")[0],"chat_flagged","Chat blocked 3 times")
+
+    flags=CustomerFlags()
+
     def owns(runtime: ToolRuntime, oid: str) -> bool:
         return normalize_order_id(oid) in customers[runtime.context.customer_id]["order_ids"]
 
@@ -130,14 +136,15 @@ def build_customer_agent(model: Any, store: Store, desk: Any, search: Any, custo
     agent = create_agent(model=model,context_schema=CustomerContext,system_prompt=PROMPT,
         tools=[search_help,get_my_orders,get_order,find_products,check_refund,request_refund,
                create_ticket,check_my_tickets],
-        middleware=[InputGuardrailMiddleware(store,sink),
+        middleware=[InputGuardrailMiddleware(flags,sink),
             PIIMiddleware("quickbasket",strategy="redact",detector=_detect_r5_pii,
                           apply_to_input=True,apply_to_output=True),
             ResponseSafetyMiddleware(),audit,ToolErrorMiddleware(on_error=lambda *_: '{"error":"Tool unavailable"}'),
             ToolCallLimitMiddleware(tool_name="request_refund",thread_limit=2,exit_behavior="end"),
-            ModelCallLimitMiddleware(run_limit=8,exit_behavior="end"),LeakGuardrailMiddleware(store,sink)],
+            ModelCallLimitMiddleware(run_limit=8,exit_behavior="end"),LeakGuardrailMiddleware(flags,sink)],
         checkpointer=checkpointer or InMemorySaver())
     agent.customer_log=sink
+    agent.customer_desk=desk
     return agent
 
 
@@ -147,8 +154,11 @@ def chat_once(agent: Any, customer_id: str, chat_id: str, message: str) -> dict:
     sink.write("message_in",thread_id=thread,text=message)
     result=dict(reply=FAILURE,sources=[],ticket=None)
     try:
+        was_flagged=agent.get_state(thread_config(thread)).values.get("chat_flagged")
         state=agent.invoke({"messages":[HumanMessage(content=message)]},thread_config(thread),
                            context=CustomerContext(customer_id))
+        if state.get("customer_ticket") and not was_flagged:
+            result["ticket"]={k:state["customer_ticket"][k] for k in ("ticket_id","status")}
         messages=state["messages"]
         start=max(i for i,m in enumerate(messages) if isinstance(m,HumanMessage))
         result["reply"]=redact_text(messages[-1].text) or FAILURE
@@ -167,5 +177,12 @@ def chat_once(agent: Any, customer_id: str, chat_id: str, message: str) -> dict:
     except Exception as exc:
         sink.write("error","ERROR",thread_id=thread,where="customer_agent",error=type(exc).__name__)
         result["reply"]=FAILURE
+    if result["reply"]==FAILURE and not result["ticket"]:
+        try:
+            ticket=agent.customer_desk.create(customer_id,"tool_error","Support service unavailable",chat_summary=message)
+            if isinstance(ticket,dict) and ticket.get("ok"):
+                result["ticket"]={k:ticket[k] for k in ("ticket_id","status")}
+        except Exception:
+            sink.write("error","ERROR",thread_id=thread,where="ticket",error="Desk unavailable")
     sink.write("message_out",thread_id=thread,text=result["reply"])
     return result
