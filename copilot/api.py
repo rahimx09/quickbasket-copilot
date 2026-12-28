@@ -963,6 +963,8 @@ def create_app(
         return dict(chat_id=body.chat_id, **result)
 
     web = Path(__file__).resolve().parent.parent / "web"
+    if not web.is_dir():
+        web = _FRONTEND_DIR / "web"
     app.mount("/web", StaticFiles(directory=web), name="web")
 
     @app.get("/", include_in_schema=False)
