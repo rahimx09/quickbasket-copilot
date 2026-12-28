@@ -125,3 +125,13 @@ class FakeChatModel(BaseChatModel):
         if isinstance(model_input, str):
             return [HumanMessage(content=model_input)]
         return convert_to_messages(model_input)
+
+
+def fake_embeddings() -> object:
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    return DeterministicFakeEmbedding(size=64)
+
+
+def memory_qdrant() -> object:
+    from qdrant_client import QdrantClient
+    return QdrantClient(":memory:")
