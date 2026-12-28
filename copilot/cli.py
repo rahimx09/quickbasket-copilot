@@ -291,7 +291,16 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="display the most recent N events instead of the summary",
     )
+    commands.add_parser("rebuild-index")
     arguments = parser.parse_args(argv)
+    if arguments.command == "rebuild-index":
+        from copilot.knowledge import configured_search, build_index
+        search = configured_search()
+        try:
+            print(build_index(search.client, search.embeddings, search.collection))
+        finally:
+            search.client.close()
+        return 0
 
     if arguments.command == "triage":
         return triage(arguments.message)
