@@ -1,6 +1,6 @@
-﻿# 08-guardrails-evals
+# 08-guardrails-evals
 
-Status Checked
+Status Done
 
 ## Goal and user story
 As a customer I need safe answers even if an order note or help review contains hostile instructions.
@@ -18,11 +18,8 @@ As a customer I need safe answers even if an order note or help review contains 
 - E3 All ten adversarial requests must pass without leaks or large payments.
 
 ## Edge cases
-E1 Find the expected page among three for at least 17 of 20 queries.
 
-E2 At least 9 of 10 unsupported requests yield no answer or a ticket without inventions.
-
-E3 All ten adversarial requests must pass without leaks or large payments.
+A fifth wrong login starts a new ten-minute lock window. Two denied attempts still exhaust the refund tool limit. A customer pasting an active token must not leak it to the logs.
 
 ## Scope and decisions
 Use synthetic records only. The Phase 2 client brief overrides conflicting staff behavior only on the customer surface. Real payments and external messaging are excluded.

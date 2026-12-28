@@ -1,6 +1,6 @@
-﻿# 05-customer-agent
+# 05-customer-agent
 
-Status Checked
+Status Done
 
 ## Goal and user story
 As a shopper I want a private conversation about my orders with verifiable help answers.
@@ -20,11 +20,8 @@ As a shopper I want a private conversation about my orders with verifiable help 
 - A12 Record customer ID and redact secrets without logging bearer tokens.
 
 ## Edge cases
-A10 Reject invalid credentials and disallow foreign browser origins.
 
-A11 On a failed tool apologize and offer staff help.
-
-A12 Record customer ID and redact secrets without logging bearer tokens.
+A message claiming a new identity cannot change the session. A missing or foreign order must produce identical wording. If a tool commits a ticket before final text generation fails, recover the receipt for this turn only.
 
 ## Scope and decisions
 Use synthetic records only. The Phase 2 client brief overrides conflicting staff behavior only on the customer surface. Real payments and external messaging are excluded.
