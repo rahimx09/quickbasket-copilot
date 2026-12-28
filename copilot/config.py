@@ -6,6 +6,7 @@ import os
 import sys
 from langchain_core.embeddings import Embeddings as BaseEmbeddings
 from typing import TYPE_CHECKING
+
 if TYPE_CHECKING:
     from qdrant_client import QdrantClient
 
@@ -62,6 +63,7 @@ def get_model() -> BaseChatModel:
 def get_embeddings() -> BaseEmbeddings:
     load_dotenv()
     from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
     return GoogleGenerativeAIEmbeddings(
         model=os.getenv("EMBEDDING_MODEL", "gemini-embedding-001"),
         output_dimensionality=int(os.getenv("EMBEDDING_DIM", "768")),
@@ -72,6 +74,7 @@ def get_embeddings() -> BaseEmbeddings:
 def get_vector_client() -> QdrantClient:
     load_dotenv()
     from qdrant_client import QdrantClient
+
     url = os.getenv("QDRANT_URL", "").strip()
     if url:
         return QdrantClient(url=url, api_key=os.getenv("QDRANT_API_KEY"))

@@ -68,8 +68,9 @@ def thread_config(thread_id: str) -> dict[str, dict[str, str]]:
 
 
 class GuardrailState(AgentState[Any]):
-    customer_ticket: NotRequired[dict[str, Any]]
     """Checkpointed per-thread strike state for G4 escalation."""
+
+    customer_ticket: NotRequired[dict[str, Any]]
 
     blocked_count: NotRequired[int]
     chat_flagged: NotRequired[bool]

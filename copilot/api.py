@@ -811,88 +811,162 @@ class CustomerMessage(BaseModel):
     message: str
 
 
-def create_app(model: Any=None, store: Store|None=None, desk: Any=None, search: Any=None,
-               customers: dict|None=None, log_path: str|Path=_DEFAULT_LOG_PATH,
-               frontend_origin: str|None=None, max_messages: int|None=None, **staff: Any) -> FastAPI:
+def create_app(
+    model: Any = None,
+    store: Store | None = None,
+    desk: Any = None,
+    search: Any = None,
+    customers: dict | None = None,
+    log_path: str | Path = _DEFAULT_LOG_PATH,
+    frontend_origin: str | None = None,
+    max_messages: int | None = None,
+    **staff: Any,
+) -> FastAPI:
     if staff:
-        return create_staff_app(model=model,store=store,log_path=log_path,**staff)
-    from copilot.customer_agent import build_customer_agent, chat_once, check_login, load_customers
+        return create_staff_app(model=model, store=store, log_path=log_path, **staff)
+    from copilot.customer_agent import (
+        build_customer_agent,
+        chat_once,
+        check_login,
+        load_customers,
+    )
     from copilot.knowledge import configured_search
     from threading import RLock
+
     load_dotenv()
-    customers=load_customers() if customers is None else customers
-    model=model if model is not None else get_model()
+    customers = load_customers() if customers is None else customers
+    model = model if model is not None else get_model()
     from copilot.tickets import TicketDesk, detect_handover
     from copilot.triage import _message_order_id
-    db=os.getenv("DB_PATH","db/quickbasket.db")
-    store=store if store is not None else Store(db_path=db)
-    desk=desk if desk is not None else TicketDesk(db)
-    if isinstance(desk,TicketDesk):
-        desk.model=model
-        desk.log_path=log_path
-    search=search if search is not None else configured_search()
-    agent=build_customer_agent(model,store,desk,search,customers,log_path=log_path)
-    app=FastAPI(title="QuickBasket Customer Assistant")
-    origin=frontend_origin or os.getenv("FRONTEND_ORIGIN","http://localhost:3000")
-    app.add_middleware(CORSMiddleware,allow_origins=[origin],allow_methods=["GET","POST"],
-                       allow_headers=["Authorization","Content-Type"])
-    sessions: dict[str,str]={}
-    lock=RLock()
-    bearer=HTTPBearer(auto_error=False)
 
-    def identity(auth: HTTPAuthorizationCredentials|None=Depends(bearer)) -> str:
-        cid=sessions.get(auth.credentials) if auth else None
+    db = os.getenv("DB_PATH", "db/quickbasket.db")
+    store = store if store is not None else Store(db_path=db)
+    desk = desk if desk is not None else TicketDesk(db)
+    if isinstance(desk, TicketDesk):
+        desk.model = model
+        desk.log_path = log_path
+    search = search if search is not None else configured_search()
+    agent = build_customer_agent(
+        model, store, desk, search, customers, log_path=log_path
+    )
+    app = FastAPI(title="QuickBasket Customer Assistant")
+    origin = frontend_origin or os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[origin],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+    from time import monotonic
+    from collections import defaultdict, deque
+
+    sessions: dict[str, str] = {}
+    failures = defaultdict(deque)
+    blocked_until = {}
+    messages = defaultdict(deque)
+    limit = (
+        max_messages
+        if max_messages is not None
+        else int(os.getenv("MAX_MESSAGES_PER_10_MIN", "20"))
+    )
+    counters = RLock()
+
+    def recent(queue: deque, now: float) -> deque:
+        while queue and queue[0] <= now - 600:
+            queue.popleft()
+        return queue
+
+    def limited(cid: str) -> None:
+        log_event(log_path, "rate_limited", "WARNING", customer_id=cid)
+        raise HTTPException(429, "Please wait a few minutes before trying again.")
+
+    customer_locks = {cid: RLock() for cid in customers}
+    bearer = HTTPBearer(auto_error=False)
+
+    def sanitize(text: str) -> str:
+        for token in tuple(sessions):
+            text = text.replace(token, "[REDACTED]")
+        return redact_text(text)
+
+    def identity(auth: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
+        cid = sessions.get(auth.credentials) if auth else None
         if not cid:
-            raise HTTPException(401,"Please log in.")
+            raise HTTPException(401, "Please log in.")
         return cid
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status":"ok"}
+        return {"status": "ok"}
 
     @app.post("/api/login")
     def login(body: LoginBody) -> dict:
-        cid=body.customer_id
-        ok=check_login(customers,cid,body.last4)
-        log_event(log_path,"login","INFO" if ok else "WARNING",customer_id=cid,ok=ok)
+        cid = sanitize(body.customer_id)
+        with counters:
+            now = monotonic()
+            if blocked_until.get(cid, 0) > now:
+                limited(cid)
+            ok = check_login(customers, cid, body.last4)
+            if ok:
+                failures.pop(cid, None)
+            else:
+                attempts = recent(failures[cid], now)
+                attempts.append(now)
+                if len(attempts) >= 5:
+                    blocked_until[cid] = now + 600
+                    attempts.clear()
+        log_event(
+            log_path, "login", "INFO" if ok else "WARNING", customer_id=cid, ok=ok
+        )
         if not ok:
-            raise HTTPException(401,"Wrong customer ID or digits.")
-        token=secrets.token_urlsafe(32)
-        sessions[token]=cid
-        return dict(token=token,customer_id=cid,name=customers[cid]["name"])
+            raise HTTPException(401, "Wrong customer ID or digits.")
+        token = secrets.token_urlsafe(32)
+        sessions[token] = cid
+        return dict(token=token, customer_id=cid, name=customers[cid]["name"])
 
     @app.post("/api/logout")
-    def logout(cid: str=Depends(identity), auth: HTTPAuthorizationCredentials=Depends(bearer)) -> dict:
-        sessions.pop(auth.credentials,None)
-        return {"ok":True}
+    def logout(
+        cid: str = Depends(identity),
+        auth: HTTPAuthorizationCredentials = Depends(bearer),
+    ) -> dict:
+        sessions.pop(auth.credentials, None)
+        return {"ok": True}
 
     @app.get("/api/tickets")
-    def tickets(cid: str=Depends(identity)) -> dict:
-        return {"tickets":desk.for_customer(cid)}
+    def tickets(cid: str = Depends(identity)) -> dict:
+        return {"tickets": desk.for_customer(cid)}
 
     @app.post("/api/chat")
-    def customer_chat(body: CustomerMessage,cid: str=Depends(identity)) -> dict:
-        with lock:
-            reason=detect_handover(body.message)
-            oid=_message_order_id(body.message)
+    def customer_chat(body: CustomerMessage, cid: str = Depends(identity)) -> dict:
+        with counters:
+            now = monotonic()
+            queue = recent(messages[cid], now)
+            if len(queue) >= limit:
+                limited(cid)
+            queue.append(now)
+        with customer_locks[cid]:
+            body.message = sanitize(body.message)
+            body.chat_id = sanitize(body.chat_id)
+            reason = detect_handover(body.message)
+            oid = _message_order_id(body.message)
             if oid not in customers[cid]["order_ids"]:
-                oid=None
-            ticket=None
+                oid = None
+            ticket = None
             if reason:
-                ticket=desk.create(cid,reason,body.message[:200],order_id=oid,chat_summary=body.message)
-            result=chat_once(agent,cid,body.chat_id,body.message)
-            if ticket and ticket.get("ok"):
-                result["ticket"]={k:ticket[k] for k in ("ticket_id","status")}
-            if result["ticket"]:
-                t=result["ticket"]
-                result["reply"]+=f"\nTicket {t['ticket_id']} ({t['status']}). Our team replies within 24 hours."
-        return dict(chat_id=body.chat_id,**result)
+                ticket = desk.create(
+                    cid,
+                    reason,
+                    body.message[:200],
+                    order_id=oid,
+                    chat_summary=body.message,
+                )
+            result = chat_once(agent, cid, body.chat_id, body.message, handover=ticket)
+        return dict(chat_id=body.chat_id, **result)
 
-    web=Path(__file__).resolve().parent.parent/"web"
-    app.mount("/web",StaticFiles(directory=web),name="web")
+    web = Path(__file__).resolve().parent.parent / "web"
+    app.mount("/web", StaticFiles(directory=web), name="web")
 
-    @app.get("/",include_in_schema=False)
+    @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(web/"index.html")
+        return FileResponse(web / "index.html")
 
     return app
