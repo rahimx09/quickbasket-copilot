@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuickBasket · Customer care</title><link rel="stylesheet" href="/web/style.css">
+<script defer src="/web/chat.js"></script></head>
+<body><header><strong><span>Q</span> QuickBasket</strong><small>Customer care</small>
+<button id="logout" hidden>Log out</button></header>
+<main>
+<section id="welcome">
+<div class="cover"><div class="label">QUICKBASKET • KARACHI</div>
+<h1>How can <br>we help?</h1>
+<p>Track a delivery, check a refund or speak with our team.</p>
+<svg viewBox="0 0 420 220" aria-hidden="true">
+<ellipse cx="213" cy="200" rx="163" ry="12" fill="#103c30"/>
+<g transform="rotate(-12 125 100)"><rect x="72" y="32" rx="33" width="70" height="148" fill="#ffbd53"/>
+<path d="M80 68l42 -17M80 97l45 -20M80 126l45 -20" stroke="#ffebbc" stroke-width="10" stroke-linecap="round"/></g>
+<path d="M209 143Q126 69 153 40Q188 27 206 91Q184 -15 229 9Q265 17 222 102Q268 30 285 63Q297 88 209 143" fill="#b4df81"/>
+<circle cx="293" cy="115" r="50" fill="#ff8060"/><path d="M295 70Q306 20 353 41Q339 76 295 70" fill="#78bd75"/>
+<path d="M45 111H372L340 198H77Z" fill="#ffe7ab"/><rect x="39" y="100" width="340" height="21" rx="10" fill="#fff4da"/>
+<path d="M108 142l7 33M158 142l4 33M209 142v33M260 142l-4 33M310 142l-7 33" stroke="#d89a42" stroke-width="13" stroke-linecap="round"/></svg></div>
+<form id="signin"><h2>Sign in</h2><p>Use the details on your order.</p>
+<label>Customer ID<input required id="cid" autocomplete="username" placeholder="C-101"></label>
+<label>Last 4 phone digits<input required type="password" autocomplete="off" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" id="digits" placeholder="••••"></label>
+<button class="primary">Continue →</button><aside>Try the demo with <b>C-101</b> and <b>4567</b>.<br>Use made-up information only.</aside>
+</form></section>
+<section id="desk" hidden><nav><b id="name"></b><button id="reset">New chat</button><button id="tickets">My tickets</button></nav>
+<div id="chat"><div id="history" role="log"></div>
+<div id="typing" hidden role="status">QuickBasket is typing…</div>
+<div class="actions"><button id="human">Talk to a person</button><button id="orders">My orders</button></div>
+<form id="compose"><input required maxlength="1000" id="message" placeholder="Ask QuickBasket…" aria-label="Message"><button class="primary">Send</button></form></div>
+<div id="cases" hidden></div></section>
+<p role="alert" id="error"></p></main>
+<footer>Educational demo · Temporary sessions and tickets may reset.</footer>
+</body></html>

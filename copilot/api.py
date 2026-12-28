@@ -888,4 +888,11 @@ def create_app(model: Any=None, store: Store|None=None, desk: Any=None, search: 
                 result["reply"]+=f"\nTicket {t['ticket_id']} ({t['status']}). Our team replies within 24 hours."
         return dict(chat_id=body.chat_id,**result)
 
+    web=Path(__file__).resolve().parent.parent/"web"
+    app.mount("/web",StaticFiles(directory=web),name="web")
+
+    @app.get("/",include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(web/"index.html")
+
     return app
