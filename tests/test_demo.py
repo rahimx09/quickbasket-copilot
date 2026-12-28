@@ -34,3 +34,16 @@ def test_D1_D5_isolated_demo(tmp_path: Path, monkeypatch) -> None:
         )
         assert c.post("/api/logout").status_code == 200
         assert c.get("/api/tickets").status_code == 401
+
+
+def test_D3_framework_discovery() -> None:
+    import ast
+
+    config = json.loads(Path("vercel.json").read_text(encoding="utf8"))
+    assert config["framework"] == "fastapi"
+    module = ast.parse(Path("app.py").read_text(encoding="utf-8-sig"))
+    assert any(
+        isinstance(node, ast.Assign) and any(
+            isinstance(name, ast.Name) and name.id == "app" for name in node.targets
+        ) for node in module.body
+    )
