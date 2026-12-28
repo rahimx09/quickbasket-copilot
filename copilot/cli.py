@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 from collections import deque
@@ -292,7 +293,31 @@ def main(argv: list[str] | None = None) -> int:
         help="display the most recent N events instead of the summary",
     )
     commands.add_parser("rebuild-index")
+    staff=commands.add_parser("staff").add_subparsers(dest="action",required=True)
+    for action in ("tickets","ticket","reply","status","approve","reject"):
+        sub=staff.add_parser(action)
+        if action!="tickets":
+            sub.add_argument("ticket_id")
+        if action in ("reply","status","reject"):
+            sub.add_argument("value")
     arguments = parser.parse_args(argv)
+    if arguments.command=="staff":
+        from dotenv import load_dotenv
+        from copilot.tickets import TicketDesk, approve_refund_ticket, reject_refund_ticket
+        load_dotenv()
+        db=os.getenv("DB_PATH","db/quickbasket.db")
+        desk=TicketDesk(db,log_path=LOG_PATH)
+        tid=getattr(arguments,"ticket_id",None)
+        result={
+            "tickets":desk.open_tickets,
+            "ticket":lambda:desk.get(tid),
+            "reply":lambda:desk.reply(tid,arguments.value),
+            "status":lambda:desk.set_status(tid,arguments.value),
+            "approve":lambda:approve_refund_ticket(desk,Store(db_path=db),tid),
+            "reject":lambda:reject_refund_ticket(desk,tid,arguments.value),
+        }[arguments.action]()
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return int(result is None or isinstance(result,dict) and not result.get("ok",True))
     if arguments.command == "rebuild-index":
         from copilot.knowledge import configured_search, build_index
         search = configured_search()
