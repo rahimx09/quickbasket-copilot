@@ -1,6 +1,6 @@
-﻿# 09-phase2-demo
+# 09-phase2-demo
 
-Status Checked
+Status Done
 
 ## Goal and user story
 As a reviewer I want a separate live customer URL so the existing staff release stays available.
@@ -13,11 +13,8 @@ As a reviewer I want a separate live customer URL so the existing staff release 
 - D5 Verify health, login, own tickets, chat and logout and disclose resets.
 
 ## Edge cases
-D3 Without the flag the existing Vercel entrypoint remains compatible.
 
-D4 Serve only the customer interface. Keep the Gemini credential in a sensitive backend setting.
-
-D5 Verify health, login, own tickets, chat and logout and disclose resets.
+A missing index stops staging. An unexpected Vercel project name stops the export. Session loss requires a new login.
 
 ## Scope and decisions
 Use synthetic records only. The Phase 2 client brief overrides conflicting staff behavior only on the customer surface. Real payments and external messaging are excluded.

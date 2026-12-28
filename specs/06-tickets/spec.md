@@ -1,6 +1,6 @@
-﻿# 06-tickets
+# 06-tickets
 
-Status Checked
+Status Done
 
 ## Goal and user story
 As a customer I want one tracked issue and a clear refund decision. Staff need to review larger claims.
@@ -20,11 +20,8 @@ As a customer I want one tracked issue and a clear refund decision. Staff need t
 - T13 Customer requests cannot decide tickets.
 
 ## Edge cases
-T11 List urgent first then oldest. Reply, update or decide a refund after checking rules again.
 
-T12 Log escalation, ticket creation and updates, refund requests and payments.
-
-T13 Customer requests cannot decide tickets.
+An approval after another payment must fail the fresh eligibility check. A second handover can raise priority but cannot create another active case for that order. A closed case cannot be reopened.
 
 ## Scope and decisions
 Use synthetic records only. The Phase 2 client brief overrides conflicting staff behavior only on the customer surface. Real payments and external messaging are excluded.
