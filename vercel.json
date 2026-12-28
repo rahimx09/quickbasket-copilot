@@ -1,9 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["sin1"],
+  "regions": [
+    "sin1"
+  ],
   "functions": {
     "app.py": {
       "includeFiles": "{data/**,frontend/**}"
     }
-  }
+  },
+  "framework": "fastapi"
 }
