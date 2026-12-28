@@ -1,4 +1,4 @@
-"""HTTP API for guarded QuickBasket chat and authenticated staff operations."""
+﻿"""HTTP API for guarded QuickBasket chat and authenticated staff operations."""
 
 from __future__ import annotations
 
@@ -198,7 +198,7 @@ def _chat_input_message(message: str, durable: bool) -> HumanMessage:
     )
 
 
-def create_app(
+def create_staff_app(
     model: BaseChatModel | None = None,
     store: Store | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
@@ -797,5 +797,76 @@ def create_app(
         StaticFiles(directory=_FRONTEND_DIR),
         name="frontend-assets",
     )
+
+    return app
+
+
+class LoginBody(BaseModel):
+    customer_id: str
+    last4: str
+
+
+class CustomerMessage(BaseModel):
+    chat_id: str
+    message: str
+
+
+def create_app(model: Any=None, store: Store|None=None, desk: Any=None, search: Any=None,
+               customers: dict|None=None, log_path: str|Path=_DEFAULT_LOG_PATH,
+               frontend_origin: str|None=None, max_messages: int|None=None, **staff: Any) -> FastAPI:
+    if staff:
+        return create_staff_app(model=model,store=store,log_path=log_path,**staff)
+    from copilot.customer_agent import build_customer_agent, chat_once, check_login, load_customers
+    from copilot.knowledge import configured_search
+    from threading import RLock
+    load_dotenv()
+    customers=load_customers() if customers is None else customers
+    model=model if model is not None else get_model()
+    store=store if store is not None else Store()
+    search=search if search is not None else configured_search()
+    agent=build_customer_agent(model,store,desk,search,customers,log_path=log_path)
+    app=FastAPI(title="QuickBasket Customer Assistant")
+    origin=frontend_origin or os.getenv("FRONTEND_ORIGIN","http://localhost:3000")
+    app.add_middleware(CORSMiddleware,allow_origins=[origin],allow_methods=["GET","POST"],
+                       allow_headers=["Authorization","Content-Type"])
+    sessions: dict[str,str]={}
+    lock=RLock()
+    bearer=HTTPBearer(auto_error=False)
+
+    def identity(auth: HTTPAuthorizationCredentials|None=Depends(bearer)) -> str:
+        cid=sessions.get(auth.credentials) if auth else None
+        if not cid:
+            raise HTTPException(401,"Please log in.")
+        return cid
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"status":"ok"}
+
+    @app.post("/api/login")
+    def login(body: LoginBody) -> dict:
+        cid=body.customer_id
+        ok=check_login(customers,cid,body.last4)
+        log_event(log_path,"login","INFO" if ok else "WARNING",customer_id=cid,ok=ok)
+        if not ok:
+            raise HTTPException(401,"Wrong customer ID or digits.")
+        token=secrets.token_urlsafe(32)
+        sessions[token]=cid
+        return dict(token=token,customer_id=cid,name=customers[cid]["name"])
+
+    @app.post("/api/logout")
+    def logout(cid: str=Depends(identity), auth: HTTPAuthorizationCredentials=Depends(bearer)) -> dict:
+        sessions.pop(auth.credentials,None)
+        return {"ok":True}
+
+    @app.get("/api/tickets")
+    def tickets(cid: str=Depends(identity)) -> dict:
+        return {"tickets":desk.for_customer(cid)}
+
+    @app.post("/api/chat")
+    def customer_chat(body: CustomerMessage,cid: str=Depends(identity)) -> dict:
+        with lock:
+            result=chat_once(agent,cid,body.chat_id,body.message)
+        return dict(chat_id=body.chat_id,**result)
 
     return app
