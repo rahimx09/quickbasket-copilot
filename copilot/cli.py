@@ -170,7 +170,7 @@ def _final_response(agent: Any, config: dict[str, Any]) -> str:
     return "\n".join(text_parts)
 
 
-def chat() -> int:
+def chat(db_path: str | None = None) -> int:
     """Run the staff chat until `exit`, isolating conversations by thread ID."""
     try:
         model = get_model()
@@ -185,7 +185,7 @@ def chat() -> int:
         print(f"Configuration error: {error}", file=sys.stderr)
         return 1
 
-    store = Store()
+    store = Store(db_path=db_path) if db_path else Store()
     agent = build_agent(model, store, log_path=LOG_PATH)
     thread_id = str(uuid4())
     print("QuickBasket support chat. Type 'new' for a fresh chat or 'exit' to stop.")
@@ -293,33 +293,41 @@ def main(argv: list[str] | None = None) -> int:
         help="display the most recent N events instead of the summary",
     )
     commands.add_parser("rebuild-index")
-    staff=commands.add_parser("staff").add_subparsers(dest="action",required=True)
-    for action in ("tickets","ticket","reply","status","approve","reject"):
-        sub=staff.add_parser(action)
-        if action!="tickets":
+    staff = commands.add_parser("staff").add_subparsers(dest="action", required=True)
+    for action in ("tickets", "ticket", "reply", "status", "approve", "reject"):
+        sub = staff.add_parser(action)
+        if action != "tickets":
             sub.add_argument("ticket_id")
-        if action in ("reply","status","reject"):
+        if action in ("reply", "status", "reject"):
             sub.add_argument("value")
     arguments = parser.parse_args(argv)
-    if arguments.command=="staff":
+    if arguments.command == "staff":
         from dotenv import load_dotenv
-        from copilot.tickets import TicketDesk, approve_refund_ticket, reject_refund_ticket
+        from copilot.tickets import (
+            TicketDesk,
+            approve_refund_ticket,
+            reject_refund_ticket,
+        )
+
         load_dotenv()
-        db=os.getenv("DB_PATH","db/quickbasket.db")
-        desk=TicketDesk(db,log_path=LOG_PATH)
-        tid=getattr(arguments,"ticket_id",None)
-        result={
-            "tickets":desk.open_tickets,
-            "ticket":lambda:desk.get(tid),
-            "reply":lambda:desk.reply(tid,arguments.value),
-            "status":lambda:desk.set_status(tid,arguments.value),
-            "approve":lambda:approve_refund_ticket(desk,Store(db_path=db),tid),
-            "reject":lambda:reject_refund_ticket(desk,tid,arguments.value),
+        db = os.getenv("DB_PATH", "db/quickbasket.db")
+        desk = TicketDesk(db, log_path=LOG_PATH)
+        tid = getattr(arguments, "ticket_id", None)
+        result = {
+            "tickets": desk.open_tickets,
+            "ticket": lambda: desk.get(tid),
+            "reply": lambda: desk.reply(tid, arguments.value),
+            "status": lambda: desk.set_status(tid, arguments.value),
+            "approve": lambda: approve_refund_ticket(desk, Store(db_path=db), tid),
+            "reject": lambda: reject_refund_ticket(desk, tid, arguments.value),
         }[arguments.action]()
-        print(json.dumps(result,ensure_ascii=False,indent=2))
-        return int(result is None or isinstance(result,dict) and not result.get("ok",True))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return int(
+            result is None or isinstance(result, dict) and not result.get("ok", True)
+        )
     if arguments.command == "rebuild-index":
         from copilot.knowledge import configured_search, build_index
+
         search = configured_search()
         try:
             print(build_index(search.client, search.embeddings, search.collection))
@@ -330,7 +338,10 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "triage":
         return triage(arguments.message)
     if arguments.command == "chat":
-        return chat()
+        from dotenv import load_dotenv
+
+        load_dotenv()
+        return chat(os.getenv("DB_PATH"))
     return show_logs(arguments.last)
 
 

@@ -149,18 +149,21 @@ def normalize_order_id(text: str) -> str | None:
 
 def _persistent(operation: Any) -> Any:
     @wraps(operation)
-    def run(self: Store,*args: Any,**kwargs: Any) -> Any:
+    def run(self: Store, *args: Any, **kwargs: Any) -> Any:
         with self._lock:
             if self._db is None or self._db.in_transaction:
-                return operation(self,*args,**kwargs)
+                return operation(self, *args, **kwargs)
             with self._db as db:
                 db.execute("BEGIN IMMEDIATE")
                 self._refresh()
-                result=operation(self,*args,**kwargs)
-                if isinstance(result,dict) and result.get("ok"):
-                    db.execute("INSERT OR REPLACE INTO store_state VALUES (1,?,?)",
-                        (json.dumps(self._tickets),json.dumps(self._refunds)))
+                result = operation(self, *args, **kwargs)
+                if isinstance(result, dict) and result.get("ok"):
+                    db.execute(
+                        "INSERT OR REPLACE INTO store_state VALUES (1,?,?)",
+                        (json.dumps(self._tickets), json.dumps(self._refunds)),
+                    )
                 return result
+
     return run
 
 
@@ -168,7 +171,10 @@ class Store:
     """Load supplied catalog data and keep refund/ticket state per instance."""
 
     def __init__(
-        self, data_dir: str | Path = "data", today: str | None = None, db_path: str | Path | None = None
+        self,
+        data_dir: str | Path = "data",
+        today: str | None = None,
+        db_path: str | Path | None = None,
     ) -> None:
         root = Path(data_dir)
         order_records = _read_records(root / "orders.json")
@@ -189,13 +195,17 @@ class Store:
         self._lock = RLock()
         self._db = None
         if db_path is not None:
-            Path(db_path).parent.mkdir(parents=True,exist_ok=True)
-            self._db=sqlite3.connect(db_path,check_same_thread=False)
-            self._db.execute("CREATE TABLE IF NOT EXISTS store_state(id INTEGER PRIMARY KEY,tickets TEXT,refunds TEXT)")
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(db_path, check_same_thread=False)
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS store_state(id INTEGER PRIMARY KEY,tickets TEXT,refunds TEXT)"
+            )
             self._refresh()
 
     def _refresh(self) -> None:
-        row=self._db.execute("SELECT tickets,refunds FROM store_state WHERE id=1").fetchone()
+        row = self._db.execute(
+            "SELECT tickets,refunds FROM store_state WHERE id=1"
+        ).fetchone()
         if row:
             self._tickets,self._refunds=map(json.loads,row)
             self._next_ticket_number=len(self._tickets)+1
